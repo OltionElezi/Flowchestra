@@ -1,0 +1,24 @@
+<!-- @dsCard group="Spacing" viewport="700x150" name="Spacing Scale" subtitle="4px base grid" -->
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="../styles.css">
+<style>
+  body { margin: 0; font-family: var(--font-mono); background: var(--surface-card); padding: 20px 24px; }
+  .row { display: flex; align-items: flex-end; gap: 14px; }
+  .cell { text-align: center; }
+  .bar { background: var(--hall-blue); border-radius: var(--radius-xs); width: 100%; }
+  .lbl { font-size: var(--text-2xs); color: var(--text-muted); margin-top: 7px; }
+</style>
+</head>
+<body>
+  <div class="row" id="row"></div>
+  <script>
+    const s = [{n:1,v:4},{n:2,v:8},{n:3,v:12},{n:4,v:16},{n:5,v:20},{n:6,v:24},{n:8,v:32},{n:10,v:40},{n:12,v:48},{n:16,v:64}];
+    document.getElementById('row').innerHTML = s.map(x =>
+      `<div class="cell" style="width:${x.v+4}px"><div class="bar" style="height:${x.v}px"></div><div class="lbl">${x.n}</div></div>`
+    ).join('');
+  </script>
+</body>
+</html>

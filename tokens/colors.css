@@ -1,0 +1,120 @@
+/* ============================================================
+   Pyramid Backstage — Color tokens
+   Base palette: raw-concrete neutrals (the monument)
+   Functional palette: the four halls (Blue / Orange / Green / Yellow)
+   Status palette: operational state of venues, assets & tasks
+   ============================================================ */
+:root {
+  /* ---- Concrete neutrals (warm grey, raw-concrete monument) ---- */
+  --concrete-0:   #ffffff;
+  --concrete-50:  #f7f6f3;
+  --concrete-100: #eeece6;
+  --concrete-200: #ddd9d0;
+  --concrete-300: #c3bdb1;
+  --concrete-400: #9d978a;
+  --concrete-500: #797367;
+  --concrete-600: #585347;
+  --concrete-700: #403c33;
+  --concrete-800: #2a2823;
+  --concrete-900: #1a1814;
+  --concrete-950: #100f0c;
+
+  /* ---- The four halls (functional accents) ---- */
+  --hall-blue:        #2d6fe0;
+  --hall-blue-soft:   #e6effc;
+  --hall-blue-ink:    #15407f;
+
+  --hall-orange:      #f26a1b;
+  --hall-orange-soft: #fdebdf;
+  --hall-orange-ink:  #8f3805;
+
+  --hall-green:       #1e9e57;
+  --hall-green-soft:  #e1f4ea;
+  --hall-green-ink:   #0e5b30;
+
+  --hall-yellow:      #f2b807;
+  --hall-yellow-soft: #fcf3d4;
+  --hall-yellow-ink:  #7a5c00;
+
+  /* ---- Flowchestra platform brand (violet) ----
+     The PLATFORM accent. Distinct from tenant space colors so the
+     product chrome reads as Flowchestra regardless of who's logged in. */
+  --brand-700: #3a27b8;
+  --brand-600: #4a32d6;  /* primary brand */
+  --brand-500: #5b3fe3;
+  --brand-400: #7d63ee;
+  --brand-soft: #efeafe;
+  --brand-ink:  #2a1c7a;
+  --brand:        var(--brand-600);
+  --brand-accent: var(--brand-600);
+
+  /* ---- Multi-tenant theming ----
+     Each tenant workspace sets --tenant-accent on a [data-tenant] scope
+     (see the theme scopes below). Components & chrome that should adopt the
+     tenant's identity reference these; defaults fall back to the platform brand. */
+  --tenant-accent:      var(--brand-600);
+  --tenant-accent-soft: var(--brand-soft);
+  --tenant-accent-ink:  var(--brand-ink);
+
+  /* ---- Space colors (tenant-defined) ----
+     A reusable 4-color palette tenants assign to their spaces/venues.
+     The Pyramid of Tirana tenant maps these to its halls:
+     Blue / Orange / Green / Yellow. */
+  /* ---- Operational status ---- */
+  --status-available: #1e9e57; /* green  — free / ready */
+  --status-reserved:  #2d6fe0; /* blue   — held for an event */
+  --status-pending:   #f2b807; /* yellow — awaiting approval */
+  --status-setup:     #f26a1b; /* orange — in setup/teardown */
+  --status-conflict:  #e0392b; /* red    — conflict / blocked */
+  --status-available-soft: #e1f4ea;
+  --status-reserved-soft:  #e6effc;
+  --status-pending-soft:   #fcf3d4;
+  --status-setup-soft:     #fdebdf;
+  --status-conflict-soft:  #fce4e2;
+
+  /* ---- Semantic surfaces ---- */
+  --surface-canvas:    var(--concrete-50);
+  --surface-card:      var(--concrete-0);
+  --surface-sunken:    var(--concrete-100);
+  --surface-raised:    var(--concrete-0);
+  --surface-inverse:   var(--concrete-900);
+  --surface-overlay:   rgba(16, 15, 12, 0.55);
+
+  /* ---- Text ---- */
+  --text-strong:  var(--concrete-900);
+  --text-body:    var(--concrete-700);
+  --text-muted:   var(--concrete-500);
+  --text-faint:   var(--concrete-400);
+  --text-inverse: var(--concrete-50);
+  --text-on-accent: #ffffff;
+
+  /* ---- Borders / hairlines ---- */
+  --border-subtle: var(--concrete-200);
+  --border-default: var(--concrete-300);
+  --border-strong: var(--concrete-400);
+  --border-inverse: rgba(255,255,255,0.12);
+
+  /* ---- Focus ring ---- */
+  --focus-ring: 0 0 0 3px rgba(74, 50, 214, 0.32);
+}
+
+/* ============================================================
+   Tenant theme scopes — multi-tenant theming via a single selector.
+   A workspace wraps its UI in [data-tenant="…"]; the tenant's accent
+   then cascades to every --tenant-accent reference underneath.
+   ============================================================ */
+[data-tenant="pyramid"] {
+  --tenant-accent:      #2d6fe0; /* Pyramid of Tirana → its Blue Hall */
+  --tenant-accent-soft: #e6effc;
+  --tenant-accent-ink:  #15407f;
+}
+[data-tenant="amphitheatre"] {
+  --tenant-accent:      #1e9e57;
+  --tenant-accent-soft: #e1f4ea;
+  --tenant-accent-ink:  #0e5b30;
+}
+[data-tenant="opera"] {
+  --tenant-accent:      #f26a1b;
+  --tenant-accent-soft: #fdebdf;
+  --tenant-accent-ink:  #8f3805;
+}

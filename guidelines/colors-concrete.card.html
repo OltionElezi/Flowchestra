@@ -1,0 +1,24 @@
+<!-- @dsCard group="Colors" viewport="700x150" name="Concrete Neutrals" subtitle="Raw-concrete greys — the monument base scale" -->
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="../styles.css">
+<style>
+  body { margin: 0; font-family: var(--font-mono); background: var(--surface-card); padding: 20px; }
+  .scale { display: flex; gap: 6px; }
+  .cell { flex: 1; }
+  .chip { height: 64px; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle); }
+  .lbl { font-size: var(--text-2xs); color: var(--text-muted); margin-top: 7px; text-align: center; }
+</style>
+</head>
+<body>
+  <div class="scale" id="scale"></div>
+  <script>
+    const steps = [0,50,100,200,300,400,500,600,700,800,900,950];
+    document.getElementById('scale').innerHTML = steps.map(s =>
+      `<div class="cell"><div class="chip" style="background:var(--concrete-${s})"></div><div class="lbl">${s}</div></div>`
+    ).join('');
+  </script>
+</body>
+</html>

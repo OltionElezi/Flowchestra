@@ -1,0 +1,41 @@
+/* ============================================================
+   Pyramid Backstage — Typography tokens
+   Display : Space Grotesk  (headings, monument signage feel)
+   UI/Body : IBM Plex Sans  (dashboard text, controls)
+   Mono    : IBM Plex Mono  (asset IDs, codes, data readouts)
+   ============================================================ */
+:root {
+  --font-display: 'Space Grotesk', system-ui, sans-serif;
+  --font-sans:    'IBM Plex Sans', system-ui, sans-serif;
+  --font-mono:    'IBM Plex Mono', ui-monospace, monospace;
+
+  /* Type scale (1.20 minor-third-ish, tuned for dense dashboards) */
+  --text-2xs: 11px;
+  --text-xs:  12px;
+  --text-sm:  13px;
+  --text-md:  15px;   /* base body */
+  --text-lg:  18px;
+  --text-xl:  22px;
+  --text-2xl: 28px;
+  --text-3xl: 36px;
+  --text-4xl: 46px;
+  --text-5xl: 60px;
+
+  /* Line heights */
+  --leading-tight:   1.1;
+  --leading-snug:    1.25;
+  --leading-normal:  1.5;
+  --leading-relaxed: 1.65;
+
+  /* Weights */
+  --weight-regular:  400;
+  --weight-medium:   500;
+  --weight-semibold: 600;
+  --weight-bold:     700;
+
+  /* Tracking */
+  --tracking-tight: -0.02em;
+  --tracking-normal: 0;
+  --tracking-wide:  0.02em;
+  --tracking-label: 0.08em;   /* uppercase eyebrow / labels */
+}

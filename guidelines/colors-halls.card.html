@@ -1,0 +1,26 @@
+<!-- @dsCard group="Colors" viewport="700x190" name="The Four Halls" subtitle="Functional accent system — one color per venue" -->
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="../styles.css">
+<style>
+  body { margin: 0; font-family: var(--font-sans); background: var(--surface-card); padding: 20px; }
+  .row { display: flex; gap: 14px; }
+  .hall { flex: 1; border-radius: var(--radius-md); overflow: hidden; border: 1px solid var(--border-subtle); }
+  .swatch { height: 84px; display: flex; align-items: flex-end; padding: 10px; }
+  .swatch .dot { width: 12px; height: 12px; border-radius: 999px; background: rgba(255,255,255,0.85); }
+  .meta { padding: 10px 12px; }
+  .name { font-family: var(--font-display); font-weight: 600; font-size: var(--text-md); color: var(--text-strong); }
+  .hex { font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--text-muted); letter-spacing: var(--tracking-wide); }
+</style>
+</head>
+<body>
+  <div class="row">
+    <div class="hall"><div class="swatch" style="background:var(--hall-blue)"><span class="dot"></span></div><div class="meta"><div class="name">Blue Hall</div><div class="hex">--hall-blue · #2D6FE0</div></div></div>
+    <div class="hall"><div class="swatch" style="background:var(--hall-orange)"><span class="dot"></span></div><div class="meta"><div class="name">Orange Hall</div><div class="hex">--hall-orange · #F26A1B</div></div></div>
+    <div class="hall"><div class="swatch" style="background:var(--hall-green)"><span class="dot"></span></div><div class="meta"><div class="name">Green Hall</div><div class="hex">--hall-green · #1E9E57</div></div></div>
+    <div class="hall"><div class="swatch" style="background:var(--hall-yellow)"><span class="dot"></span></div><div class="meta"><div class="name">Yellow Hall</div><div class="hex">--hall-yellow · #F2B807</div></div></div>
+  </div>
+</body>
+</html>

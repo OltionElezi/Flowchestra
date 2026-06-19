@@ -1,0 +1,25 @@
+<!-- @dsCard group="Spacing" viewport="700x160" name="Corner Radii" subtitle="Crisp, near-architectural — pills reserved for chips" -->
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="../styles.css">
+<style>
+  body { margin: 0; font-family: var(--font-mono); background: var(--surface-card); padding: 20px 24px; }
+  .row { display: flex; gap: 18px; align-items: flex-end; }
+  .cell { text-align: center; }
+  .box { width: 72px; height: 56px; background: var(--concrete-100); border: 1px solid var(--border-default); }
+  .lbl { font-size: var(--text-2xs); color: var(--text-muted); margin-top: 8px; }
+</style>
+</head>
+<body>
+  <div class="row">
+    <div class="cell"><div class="box" style="border-radius:var(--radius-xs)"></div><div class="lbl">xs · 3</div></div>
+    <div class="cell"><div class="box" style="border-radius:var(--radius-sm)"></div><div class="lbl">sm · 5</div></div>
+    <div class="cell"><div class="box" style="border-radius:var(--radius-md)"></div><div class="lbl">md · 8</div></div>
+    <div class="cell"><div class="box" style="border-radius:var(--radius-lg)"></div><div class="lbl">lg · 12</div></div>
+    <div class="cell"><div class="box" style="border-radius:var(--radius-xl)"></div><div class="lbl">xl · 16</div></div>
+    <div class="cell"><div class="box" style="border-radius:var(--radius-pill);width:96px"></div><div class="lbl">pill</div></div>
+  </div>
+</body>
+</html>

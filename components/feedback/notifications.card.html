@@ -1,0 +1,57 @@
+<!-- @dsCard group="Components" viewport="700x340" name="Notifications & Toasts" subtitle="Notification center rows and transient toasts" -->
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="../../styles.css">
+<style>
+  body { margin: 0; font-family: var(--font-sans); background: var(--surface-canvas); padding: 22px; }
+  .lbl { font-size: var(--text-2xs); font-weight: 600; text-transform: uppercase; letter-spacing: var(--tracking-label); color: var(--text-muted); margin: 0 0 10px; }
+  .wrap { display: grid; grid-template-columns: 1fr 360px; gap: 24px; align-items: start; }
+  .panel { background: var(--surface-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); overflow: hidden; box-shadow: var(--shadow-xs); }
+  .toasts { display: flex; flex-direction: column; gap: 12px; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+<script src="../../_ds_bundle.js"></script>
+<script type="text/babel">
+  const _P = {
+    'alert-triangle': '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+    'check': '<path d="M20 6 9 17l-5-5"/>',
+    'clock': '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+    'package': '<path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z"/><path d="M12 22V12"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="m7.5 4.27 9 5.15"/>',
+    'sparkles': '<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/>',
+  };
+  const Icon = ({ name, size = 18 }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" dangerouslySetInnerHTML={{ __html: _P[name] || '' }} />;
+  const { NotificationItem, Toast } = window.PyramidBackstageDesignSystem_a16016;
+  function Demo() {
+    return (
+      <div className="wrap">
+        <div>
+          <div className="lbl">Notification center</div>
+          <div className="panel">
+            <NotificationItem kind="conflict" icon={<Icon name="alert-triangle" size={17}/>} title="Chair shortage detected" body="Balkan Design Week needs 140 — 70 free. Relocate 70 from Yellow Hall." time="2m" unread />
+            <NotificationItem kind="reserved" icon={<Icon name="check" size={17}/>} title="Assets reserved" body="180 chairs, 3 mics held for Startup Conference ’26." time="14m" unread />
+            <NotificationItem kind="pending" icon={<Icon name="clock" size={17}/>} title="Approval waiting" body="Quote €920 sent for AADF Grantee Mixer." time="1h" />
+            <NotificationItem kind="available" icon={<Icon name="package" size={17}/>} title="Inventory updated" body="12 folding tables returned to Storage B." time="3h" />
+          </div>
+        </div>
+        <div>
+          <div className="lbl">Toasts</div>
+          <div className="toasts">
+            <Toast tone="success" icon={<Icon name="check" size={18}/>} title="Assets reserved" body="180 chairs · 3 mics held for Blue Hall." onClose={() => {}} />
+            <Toast tone="conflict" icon={<Icon name="alert-triangle" size={18}/>} title="Scheduling conflict" body="Blue Hall already booked 09:00–18:00 on 15 Oct." onClose={() => {}} />
+            <Toast tone="info" icon={<Icon name="sparkles" size={18}/>} title="Proposal generated" body="PDF quotation ready to send — €1,150." onClose={() => {}} />
+          </div>
+        </div>
+      </div>
+    );
+  }
+  ReactDOM.createRoot(document.getElementById('root')).render(<Demo/>);
+</script>
+</body>
+</html>

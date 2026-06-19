@@ -1,0 +1,45 @@
+<!-- @dsCard group="System" viewport="700x470" name="Data Model (ERD)" subtitle="Shared-schema multi-tenant — every row carries tenant_id" -->
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="../styles.css">
+<style>
+  body { margin: 0; font-family: var(--font-mono); background: var(--surface-canvas); padding: 20px; color: var(--text-strong); }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .ent { background: var(--surface-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); overflow: hidden; box-shadow: var(--shadow-xs); }
+  .ent.key { border-color: var(--brand-400); }
+  .et { font-family: var(--font-display); font-size: var(--text-sm); font-weight: 700; padding: 7px 10px; background: var(--concrete-900); color: #fff; }
+  .ent.key .et { background: var(--brand-600); }
+  .ef { padding: 7px 10px; font-size: 10.5px; line-height: 1.5; color: var(--text-body); }
+  .ef .pk { color: var(--brand-600); font-weight: 600; }
+  .ef .fk { color: var(--text-muted); }
+  .span2 { grid-column: span 2; }
+  .legend { display:flex; gap:16px; margin-top:14px; font-size: var(--text-2xs); color: var(--text-muted); flex-wrap: wrap; }
+  .legend b { color: var(--brand-600); }
+</style>
+</head>
+<body>
+  <div class="grid">
+    <div class="ent key"><div class="et">tenant</div><div class="ef"><span class="pk">id</span><br>name, slug, plan<br>branding, domain</div></div>
+    <div class="ent"><div class="et">user</div><div class="ef"><span class="pk">id</span><br>email, name<br>auth_provider</div></div>
+    <div class="ent key"><div class="et">membership</div><div class="ef"><span class="pk">id</span> <span class="fk">tenant_id, user_id</span><br>role, status</div></div>
+    <div class="ent"><div class="et">space</div><div class="ef"><span class="pk">id</span> <span class="fk">tenant_id</span><br>name, kind, capacity<br>color, floor</div></div>
+
+    <div class="ent"><div class="et">asset_type</div><div class="ef"><span class="pk">id</span> <span class="fk">tenant_id</span><br>name, category, unit</div></div>
+    <div class="ent"><div class="et">asset</div><div class="ef"><span class="pk">id</span> <span class="fk">tenant_id, type_id</span><br>code (QR), status<br>current_space_id, qty</div></div>
+    <div class="ent"><div class="et">asset_location_log</div><div class="ef"><span class="pk">id</span> <span class="fk">tenant_id, asset_id</span><br>from/to_space<br>moved_by, scanned_at</div></div>
+    <div class="ent key"><div class="et">event_request</div><div class="ef"><span class="pk">id</span> <span class="fk">tenant_id</span><br>raw_text, channel<br>parsed, confidence</div></div>
+
+    <div class="ent key span2"><div class="et">event</div><div class="ef"><span class="pk">id</span> <span class="fk">tenant_id, request_id, space_id</span><br>name, type, starts/ends_at, attendees, status (state machine), readiness</div></div>
+    <div class="ent"><div class="et">quote · quote_line</div><div class="ef"><span class="pk">id</span> <span class="fk">event_id</span><br>currency, total<br>line: kind, amount</div></div>
+    <div class="ent"><div class="et">reservation</div><div class="ef"><span class="pk">id</span> <span class="fk">tenant_id, event_id</span><br>resource_type/id<br>qty, window, status</div></div>
+
+    <div class="ent"><div class="et">task</div><div class="ef"><span class="pk">id</span> <span class="fk">tenant_id, event_id</span><br>title, phase<br>assignee, done</div></div>
+    <div class="ent"><div class="et">conflict</div><div class="ef"><span class="pk">id</span> <span class="fk">tenant_id, event_id</span><br>kind, severity<br>suggestion, status</div></div>
+    <div class="ent"><div class="et">notification</div><div class="ef"><span class="pk">id</span> <span class="fk">tenant_id, recipient</span><br>kind, title, read</div></div>
+    <div class="ent"><div class="et">audit_log</div><div class="ef"><span class="pk">id</span> <span class="fk">tenant_id, actor</span><br>action, entity<br>before/after (append-only)</div></div>
+  </div>
+  <div class="legend"><span><b>violet</b> = tenant-critical · <span class="pk">id</span> primary key · <span style="color:var(--text-muted)">grey</span> = foreign key</span><span>RLS: <b>tenant_id</b> on every scoped row</span></div>
+</body>
+</html>

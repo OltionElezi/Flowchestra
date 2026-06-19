@@ -1,0 +1,9 @@
+/* ============================================================
+   Pyramid Backstage — Webfonts
+   Substituted from Google Fonts (no brand font files were provided).
+   - Space Grotesk : display / headings (technical, monument-like)
+   - IBM Plex Sans : UI + body (operational, humanist-grotesque)
+   - IBM Plex Mono : asset IDs, codes, data readouts
+   FLAG: swap these for licensed brand fonts if/when provided.
+   ============================================================ */
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap');

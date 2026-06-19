@@ -1,0 +1,29 @@
+<!-- @dsCard group="Brand" viewport="700x230" name="Multi-Tenancy & Theming" subtitle="One platform, many venues — each workspace themes via [data-tenant]" -->
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="../styles.css">
+<style>
+  body { margin: 0; font-family: var(--font-sans); background: var(--surface-canvas); padding: 22px 24px; }
+  .row { display: flex; gap: 14px; }
+  .ws { flex: 1; background: var(--surface-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); overflow: hidden; box-shadow: var(--shadow-xs); }
+  .bar { height: 6px; background: var(--tenant-accent); }
+  .pad { padding: 14px; }
+  .ten { display: flex; align-items: center; gap: 9px; }
+  .dot { width: 28px; height: 28px; border-radius: var(--radius-sm); background: var(--tenant-accent-soft); color: var(--tenant-accent-ink); display: grid; place-items: center; font-family: var(--font-display); font-weight: 700; font-size: var(--text-sm); }
+  .nm { font-family: var(--font-display); font-weight: 600; font-size: var(--text-md); color: var(--text-strong); }
+  .scope { font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--text-muted); margin-top: 2px; }
+  .btn { margin-top: 14px; display: inline-flex; padding: 7px 12px; border-radius: var(--radius-sm); background: var(--tenant-accent); color: #fff; font-size: var(--text-sm); font-weight: 600; }
+  .cap { font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--text-muted); margin-top: 14px; }
+</style>
+</head>
+<body>
+  <div class="row">
+    <div class="ws" data-tenant="pyramid"><div class="bar"></div><div class="pad"><div class="ten"><span class="dot">P</span><div><div class="nm">Pyramid of Tirana</div><div class="scope">data-tenant="pyramid"</div></div></div><span class="btn">New request</span></div></div>
+    <div class="ws" data-tenant="amphitheatre"><div class="bar"></div><div class="pad"><div class="ten"><span class="dot">A</span><div><div class="nm">Amphitheatre Co.</div><div class="scope">data-tenant="amphitheatre"</div></div></div><span class="btn">New request</span></div></div>
+    <div class="ws" data-tenant="opera"><div class="bar"></div><div class="pad"><div class="ten"><span class="dot">O</span><div><div class="nm">Opera House</div><div class="scope">data-tenant="opera"</div></div></div><span class="btn">New request</span></div></div>
+  </div>
+  <div class="cap">Same components, same code — only <b>--tenant-accent</b> changes per workspace scope.</div>
+</body>
+</html>

@@ -1,0 +1,50 @@
+<!-- @dsCard group="Components" viewport="700x360" name="Data — Halls, Stats & Assets" subtitle="Domain tiles and inventory rows" -->
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="../../styles.css">
+<style>
+  body { margin: 0; font-family: var(--font-sans); background: var(--surface-canvas); padding: 22px; }
+  .lbl { font-size: var(--text-2xs); font-weight: 600; text-transform: uppercase; letter-spacing: var(--tracking-label); color: var(--text-muted); margin: 0 0 10px; }
+  .halls { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 20px; }
+  .assets { margin-top: 20px; background: var(--surface-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); overflow: hidden; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+<script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+<script src="../../_ds_bundle.js"></script>
+<script type="text/babel">
+  const { HallCard, StatCard, AssetRow } = window.PyramidBackstageDesignSystem_a16016;
+  function Demo() {
+    return (
+      <div>
+        <div className="lbl">Hall cards</div>
+        <div className="halls">
+          <HallCard hall="Blue" capacity={220} status="available" match={92} selected />
+          <HallCard hall="Orange" capacity={160} status="reserved" match={74} />
+          <HallCard hall="Green" capacity={120} status="setup" match={58} />
+          <HallCard hall="Yellow" capacity={80} status="pending" match={41} />
+        </div>
+        <div className="lbl" style={{ marginTop: 20 }}>KPI tiles</div>
+        <div className="stats" style={{ marginTop: 0 }}>
+          <StatCard label="Available chairs" value={70} unit="of 250" delta="-180 reserved" accent="var(--hall-yellow)" />
+          <StatCard label="Open requests" value={8} delta="+3 today" accent="var(--hall-blue)" />
+          <StatCard label="Active conflicts" value={2} accent="var(--status-conflict)" />
+        </div>
+        <div className="assets">
+          <AssetRow id="CHAIR-001" name="Stacking chair" location="Storage A" status="available" qty={250} />
+          <AssetRow id="MIC-012" name="Wireless microphone" location="Blue Hall" status="reserved" qty={4} />
+          <AssetRow id="PROJ-004" name="Laser projector" location="Green Hall" status="setup" qty={2} />
+        </div>
+      </div>
+    );
+  }
+  ReactDOM.createRoot(document.getElementById('root')).render(<Demo/>);
+</script>
+</body>
+</html>

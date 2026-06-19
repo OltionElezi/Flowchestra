@@ -1,0 +1,54 @@
+<!-- @dsCard group="System" viewport="700x460" name="System Architecture" subtitle="Multi-tenant services over RLS-isolated Postgres" -->
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="../styles.css">
+<style>
+  body { margin: 0; font-family: var(--font-sans); background: var(--surface-canvas); padding: 22px; color: var(--text-strong); }
+  .layer { background: var(--surface-card); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 14px 16px; box-shadow: var(--shadow-xs); }
+  .lh { font-family: var(--font-mono); font-size: var(--text-2xs); text-transform: uppercase; letter-spacing: var(--tracking-label); color: var(--text-muted); font-weight: 600; margin-bottom: 10px; }
+  .row { display: flex; gap: 10px; }
+  .box { flex: 1; text-align: center; padding: 10px 8px; border-radius: var(--radius-sm); font-size: var(--text-sm); font-weight: 600; }
+  .arrow { text-align: center; color: var(--text-faint); font-size: 18px; margin: 6px 0; }
+  .svc { background: var(--brand-soft); color: var(--brand-ink); border: 1px solid #ddd2fb; }
+  .client { background: var(--concrete-100); color: var(--text-strong); }
+  .db { display:flex; align-items:center; justify-content:center; gap:10px; background: var(--concrete-900); color: #fff; padding: 16px; border-radius: var(--radius-md); font-weight: 600; }
+  .pill { font-family: var(--font-mono); font-size: var(--text-2xs); padding: 3px 8px; border-radius: 999px; background: rgba(255,255,255,0.12); color: var(--concrete-300); }
+  .api { background: var(--brand-600); color: #fff; text-align:center; padding: 12px; border-radius: var(--radius-md); font-weight: 600; font-size: var(--text-md); }
+  .sub { font-weight: 400; font-size: var(--text-2xs); opacity: .85; display:block; margin-top:2px; }
+</style>
+</head>
+<body>
+  <div class="layer">
+    <div class="lh">Clients</div>
+    <div class="row">
+      <div class="box client">Marketing site<span class="sub">SEO · public intake</span></div>
+      <div class="box client">Management console<span class="sub">ops & planning</span></div>
+      <div class="box client">Mobile floor app<span class="sub">scan · tasks · alerts</span></div>
+    </div>
+  </div>
+  <div class="arrow">▼ &nbsp; HTTPS · JWT (tenant_id + role)</div>
+  <div class="api">API / Edge layer<span class="sub">auth · tenant resolution · validation · rate limiting</span></div>
+  <div class="arrow">▼</div>
+  <div class="layer">
+    <div class="lh">Business services</div>
+    <div class="row">
+      <div class="box svc">Intake<span class="sub">AI parse</span></div>
+      <div class="box svc">Matching<span class="sub">score spaces</span></div>
+      <div class="box svc">Quoting<span class="sub">price + PDF</span></div>
+      <div class="box svc">Reservation<span class="sub">hold assets</span></div>
+      <div class="box svc">Operations<span class="sub">task plans</span></div>
+      <div class="box svc">Copilot<span class="sub">tool-calling</span></div>
+    </div>
+  </div>
+  <div class="arrow">▼</div>
+  <div class="db">
+    <span>PostgreSQL</span>
+    <span class="pill">RLS by tenant_id</span>
+    <span class="pill">Realtime</span>
+    <span class="pill">Storage</span>
+    <span class="pill">Audit log</span>
+  </div>
+</body>
+</html>

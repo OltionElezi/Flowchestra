@@ -1,0 +1,24 @@
+{
+  "expo": {
+    "name": "Flowchestra",
+    "slug": "flowchestra",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "scheme": "flowchestra",
+    "splash": {
+      "backgroundColor": "#1a1814",
+      "resizeMode": "contain"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.flowchestra.app"
+    },
+    "android": {
+      "package": "com.flowchestra.app"
+    },
+    "extra": {
+      "webUrl": "http://192.168.1.187:5173"
+    }
+  }
+}

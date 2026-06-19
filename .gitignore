@@ -1,0 +1,43 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Build output
+dist/
+build/
+.next/
+out/
+*.tsbuildinfo
+
+# Env
+.env
+.env.local
+.env.*.local
+apps/*/.env
+
+# Logs
+*.log
+npm-debug.log*
+
+# Editor / OS
+.DS_Store
+.idea/
+*.swp
+
+# Expo
+apps/mobile/.expo/
+apps/mobile/web-build/
+
+# Generated native projects (regenerate with `expo prebuild`) — large & reproducible
+apps/mobile/android/
+apps/mobile/ios/
+
+# Desktop bundled UI (copied from the web build by prep.js)
+apps/desktop/renderer/
+
+# NOTE: build outputs under dist/ are ignored above, but the shipped binaries are
+# copied into releases/ (Git LFS-tracked) so they ARE committed — see .gitattributes.
+
+# Drizzle local artifacts kept (migrations are checked in); ignore caches only
+apps/api/drizzle/meta/_journal.bak

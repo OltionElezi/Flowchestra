@@ -1,0 +1,40 @@
+# Flowchestra local infrastructure: PostgreSQL (multi-tenant, RLS) + Redis.
+# Brings up the two stateful services the API depends on. App code runs on the host.
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: flowchestra-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: flowchestra
+    ports:
+      - "5432:5432"
+    volumes:
+      - flowchestra-pgdata:/var/lib/postgresql/data
+      # Runs once on first init (empty data dir): creates the non-superuser app role
+      # that the API connects as, so RLS is actually enforced (superusers bypass RLS).
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d flowchestra"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: flowchestra-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - flowchestra-redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  flowchestra-pgdata:
+  flowchestra-redisdata:

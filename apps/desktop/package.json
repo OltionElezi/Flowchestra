@@ -1,0 +1,24 @@
+{
+  "name": "@flowchestra/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Flowchestra desktop shell (Electron) — the management console as a Windows app",
+  "main": "main.js",
+  "scripts": {
+    "prep": "node prep.js",
+    "start": "electron .",
+    "dist": "node prep.js && electron-builder --win portable"
+  },
+  "devDependencies": {
+    "electron": "^31.7.6",
+    "electron-builder": "^24.13.3"
+  },
+  "build": {
+    "appId": "com.flowchestra.desktop",
+    "productName": "Flowchestra",
+    "directories": { "output": "dist" },
+    "files": ["main.js", "renderer/**/*"],
+    "win": { "target": "portable" },
+    "portable": { "artifactName": "Flowchestra-${version}.exe" }
+  }
+}

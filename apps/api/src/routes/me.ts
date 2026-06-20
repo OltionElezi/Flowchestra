@@ -43,7 +43,7 @@ export async function meRoutes(app: FastifyInstance) {
     }));
 
     return {
-      user: { id: u.id, email: u.email, name: u.name, avatarUrl: u.avatarUrl },
+      user: { id: u.id, email: u.email, name: u.name, avatarUrl: u.avatarUrl, isPlatformAdmin: u.isPlatformAdmin },
       activeTenantId: auth.tenant_id,
       tenants,
     };
@@ -70,6 +70,7 @@ export async function meRoutes(app: FastifyInstance) {
         email: auth.email,
         tenant_id: tenantId,
         role: m.role,
+        platform_admin: auth.platform_admin ?? false,
       });
       return {
         access,

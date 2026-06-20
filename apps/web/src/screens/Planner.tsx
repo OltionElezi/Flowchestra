@@ -6,6 +6,7 @@
 import { useEffect, useState } from 'react';
 import { useApi } from '../lib/useApi';
 import { api } from '../lib/api';
+import { useAuth } from '../auth/AuthContext';
 import { Card, StatusPill, Badge, eventStatusToOperational } from '../components/ui';
 import type { EventStatus } from '@flowchestra/shared';
 
@@ -15,6 +16,8 @@ interface Task { id: string; title: string; phase: string; team: string | null; 
 const PHASES: [string, string][] = [['t7', 'T–7 days'], ['t2', 'T–2 days'], ['event_day', 'Event day'], ['post', 'Post-event']];
 
 export function Planner() {
+  const { role } = useAuth();
+  const canWrite = role === 'owner' || role === 'admin' || role === 'ops';
   const events = useApi<Ev[]>('/events');
   const [eventId, setEventId] = useState<string | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -29,6 +32,7 @@ export function Planner() {
   }, [eventId]);
 
   const toggle = async (t: Task) => {
+    if (!canWrite) return; // crew/viewer are read-only here (server enforces the same)
     setTasks((ts) => ts.map((x) => (x.id === t.id ? { ...x, done: !x.done } : x)));
     try { await api(`/tasks/${t.id}`, { method: 'PATCH', body: JSON.stringify({ done: !t.done }) }); }
     catch { setTasks((ts) => ts.map((x) => (x.id === t.id ? { ...x, done: t.done } : x))); }
@@ -90,7 +94,7 @@ export function Planner() {
               </div>
               <Card style={{ overflow: 'hidden' }}>
                 {items.map((t, i) => (
-                  <div key={t.id} onClick={() => toggle(t)} style={{ display: 'flex', alignItems: 'center', gap: 13, padding: '12px 16px', borderTop: i ? '1px solid var(--border-subtle)' : 'none', cursor: 'pointer' }}>
+                  <div key={t.id} onClick={() => toggle(t)} style={{ display: 'flex', alignItems: 'center', gap: 13, padding: '12px 16px', borderTop: i ? '1px solid var(--border-subtle)' : 'none', cursor: canWrite ? 'pointer' : 'default' }}>
                     <span style={{
                       width: 20, height: 20, borderRadius: 'var(--radius-xs)', flex: 'none', display: 'grid', placeItems: 'center',
                       border: `1.5px solid ${t.done ? 'var(--status-available)' : 'var(--border-strong)'}`,

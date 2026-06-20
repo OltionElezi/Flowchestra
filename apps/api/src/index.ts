@@ -14,8 +14,10 @@ import { authPlugin, HttpError } from './plugins/auth.js';
 import { authRoutes } from './routes/auth.js';
 import { meRoutes } from './routes/me.js';
 import { workspaceRoutes } from './routes/workspace.js';
+import { adminRoutes } from './routes/admin.js';
+import { onboardingRoutes } from './routes/onboarding.js';
 import { attachSocket } from './socket.js';
-import { pool } from './db/client.js';
+import { pool, adminPool } from './db/client.js';
 import { redis } from './redis.js';
 
 async function build() {
@@ -25,13 +27,36 @@ async function build() {
   });
 
   await app.register(helmet, { contentSecurityPolicy: false });
+  // Tolerate an empty body on application/json requests. Browsers send
+  // `Content-Type: application/json` with no body on bodyless POSTs (e.g. the
+  // tenant switch); Fastify's default parser rejects that with "Body cannot be
+  // empty…". Treat empty/whitespace as an undefined body instead of erroring.
+  app.addContentTypeParser('application/json', { parseAs: 'string' }, (_req, body, done) => {
+    const text = (body as string).trim();
+    if (text.length === 0) { done(null, undefined); return; }
+    try { done(null, JSON.parse(text)); }
+    catch (err) { (err as { statusCode?: number }).statusCode = 400; done(err as Error, undefined); }
+  });
   // CORS_ORIGIN is a comma-separated allow-list of browser origins (localhost + LAN IP).
   // Native shells call without a browser Origin: the Electron desktop loads via file://
   // (Origin: null) and native HTTP clients send none — those are allowed too.
   const corsOrigins = env.CORS_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean);
+  // In development, also allow any localhost / private-LAN origin so the app works from a
+  // phone or another device over WiFi/hotspot WITHOUT editing CORS_ORIGIN each time the
+  // dev machine's IP changes. Production stays strict to the explicit allow-list.
+  const isDev = env.NODE_ENV !== 'production';
+  const isLanOrigin = (origin: string): boolean => {
+    try {
+      const h = new URL(origin).hostname;
+      return (
+        h === 'localhost' || /^127\./.test(h) || /^10\./.test(h) ||
+        /^192\.168\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h)
+      );
+    } catch { return false; }
+  };
   await app.register(cors, {
     origin(origin, cb) {
-      if (!origin || origin === 'null' || corsOrigins.includes(origin)) cb(null, true);
+      if (!origin || origin === 'null' || corsOrigins.includes(origin) || (isDev && isLanOrigin(origin))) cb(null, true);
       else cb(null, false);
     },
     credentials: true,
@@ -70,6 +95,8 @@ async function build() {
   await app.register(authRoutes);
   await app.register(meRoutes);
   await app.register(workspaceRoutes);
+  await app.register(adminRoutes);
+  await app.register(onboardingRoutes);
 
   return app;
 }
@@ -84,6 +111,7 @@ async function main() {
     app.log.info('shutting down…');
     await app.close();
     await pool.end();
+    await adminPool.end();
     redis.disconnect();
     process.exit(0);
   };

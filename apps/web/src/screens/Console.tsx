@@ -13,29 +13,45 @@ import { Copilot } from './Copilot';
 import { Intake } from './Intake';
 import { Calendar } from './Calendar';
 import { Inventory } from './Inventory';
+import { Building } from './Building';
 import { Planner } from './Planner';
 import { Analytics } from './Analytics';
 import { Billing } from './Billing';
 import { Audit } from './Audit';
 import { Settings } from './Settings';
+import { Platform } from './Platform';
+import { NotificationBell } from './NotificationBell';
+import type { Role } from '@flowchestra/shared';
 
+// Each role sees only the panels it can actually use (the server enforces the same
+// rules; this keeps the UI honest so e.g. crew never lands on a 403). owner > admin >
+// ops > crew > viewer. Write actions inside a screen are gated separately by role.
+const ALL: Role[] = ['owner', 'admin', 'ops', 'crew', 'viewer'];
 const NAV = [
-  { id: 'dashboard', label: 'Mission Control' },
-  { id: 'copilot', label: 'Copilot' },
-  { id: 'intake', label: 'New Request' },
-  { id: 'calendar', label: 'Calendar' },
-  { id: 'inventory', label: 'Inventory' },
-  { id: 'planner', label: 'Operations' },
-  { id: 'analytics', label: 'Analytics' },
-  { id: 'billing', label: 'Billing' },
-  { id: 'audit', label: 'Audit Log' },
-  { id: 'settings', label: 'Settings & Team' },
+  { id: 'dashboard', label: 'Mission Control', roles: ALL },
+  { id: 'copilot', label: 'Copilot', roles: ALL },
+  { id: 'intake', label: 'New Request', roles: ['owner', 'admin', 'ops'] as Role[] },
+  { id: 'calendar', label: 'Calendar', roles: ALL },
+  { id: 'building', label: 'Building', roles: ALL },
+  { id: 'inventory', label: 'Inventory', roles: ALL },
+  { id: 'planner', label: 'Operations', roles: ALL },
+  { id: 'analytics', label: 'Analytics', roles: ['owner', 'admin', 'ops', 'viewer'] as Role[] },
+  { id: 'billing', label: 'Billing', roles: ['owner', 'admin'] as Role[] },
+  { id: 'audit', label: 'Audit Log', roles: ['owner', 'admin'] as Role[] },
+  { id: 'settings', label: 'Settings & Team', roles: ALL },
+  { id: 'platform', label: 'Platform', roles: ALL, platformOnly: true },
 ] as const;
 type ScreenId = (typeof NAV)[number]['id'];
 
 export function Console() {
-  const { user, tenants, activeTenant, role, selectTenant, logout } = useAuth();
+  const { user, tenants, activeTenant, role, isPlatformAdmin, selectTenant, logout } = useAuth();
   const [screen, setScreen] = useState<ScreenId>('dashboard');
+  const r: Role = role ?? 'viewer';
+  // Filter the nav to this role's panel (+ Platform only for platform admins).
+  const nav = NAV.filter((n) => n.roles.includes(r) && (!('platformOnly' in n && n.platformOnly) || isPlatformAdmin));
+  // If the active screen isn't in this role's panel (e.g. after switching workspace to a
+  // lower role), fall back to Mission Control.
+  const activeScreen: ScreenId = nav.some((n) => n.id === screen) ? screen : 'dashboard';
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [socket, setSocket] = useState<Socket | null>(null);
 
@@ -47,7 +63,7 @@ export function Console() {
     return () => { s.disconnect(); };
   }, [activeTenant?.id]);
 
-  const title = useMemo(() => NAV.find((n) => n.id === screen)?.label ?? '', [screen]);
+  const title = useMemo(() => NAV.find((n) => n.id === activeScreen)?.label ?? '', [activeScreen]);
   const tenantSlug = activeTenant?.slug ?? 'pyramid';
 
   return (
@@ -99,8 +115,8 @@ export function Console() {
         </div>
 
         <nav style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: '4px 12px' }}>
-          {NAV.map((n) => {
-            const active = screen === n.id;
+          {nav.map((n) => {
+            const active = activeScreen === n.id;
             return (
               <button key={n.id} onClick={() => setScreen(n.id)} style={{
                 position: 'relative', display: 'flex', alignItems: 'center', gap: 11, padding: '10px 12px',
@@ -129,21 +145,26 @@ export function Console() {
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minWidth: 0 }}>
         <header style={{ height: 'var(--topbar-h)', flex: 'none', display: 'flex', alignItems: 'center', gap: 16, padding: '0 28px', background: 'var(--surface-card)', borderBottom: '1px solid var(--border-subtle)' }}>
           <h1 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: 'var(--text-xl)', fontWeight: 600, color: 'var(--text-strong)', letterSpacing: 'var(--tracking-tight)' }}>{title}</h1>
-          <span style={{ marginLeft: 'auto', fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: socket?.connected ? 'var(--status-available)' : 'var(--text-faint)' }}>
-            {socket?.connected ? '● live' : '○ offline'}
-          </span>
+          <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 16 }}>
+            <NotificationBell socket={socket} tenantId={activeTenant?.id} />
+            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: socket?.connected ? 'var(--status-available)' : 'var(--text-faint)' }}>
+              {socket?.connected ? '● live' : '○ offline'}
+            </span>
+          </div>
         </header>
         <main style={{ flex: 1, overflowY: 'auto', padding: 28 }}>
-          {screen === 'dashboard' && <Dashboard socket={socket} />}
-          {screen === 'copilot' && <Copilot />}
-          {screen === 'intake' && <Intake />}
-          {screen === 'calendar' && <Calendar />}
-          {screen === 'inventory' && <Inventory />}
-          {screen === 'planner' && <Planner />}
-          {screen === 'analytics' && <Analytics />}
-          {screen === 'billing' && <Billing />}
-          {screen === 'audit' && <Audit />}
-          {screen === 'settings' && <Settings />}
+          {activeScreen === 'dashboard' && <Dashboard socket={socket} />}
+          {activeScreen === 'copilot' && <Copilot />}
+          {activeScreen === 'intake' && <Intake />}
+          {activeScreen === 'calendar' && <Calendar />}
+          {activeScreen === 'building' && <Building />}
+          {activeScreen === 'inventory' && <Inventory />}
+          {activeScreen === 'planner' && <Planner />}
+          {activeScreen === 'analytics' && <Analytics />}
+          {activeScreen === 'billing' && <Billing />}
+          {activeScreen === 'audit' && <Audit />}
+          {activeScreen === 'settings' && <Settings />}
+          {activeScreen === 'platform' && isPlatformAdmin && <Platform />}
         </main>
       </div>
     </div>

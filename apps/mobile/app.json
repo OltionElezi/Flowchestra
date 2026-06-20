@@ -18,7 +18,7 @@
       "package": "com.flowchestra.app"
     },
     "extra": {
-      "webUrl": "http://192.168.1.187:5173"
+      "webUrl": "http://172.20.10.3:5173"
     }
   }
 }

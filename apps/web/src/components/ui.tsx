@@ -167,6 +167,53 @@ export function SectionTitle({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** Native select, styled to match Field. Options are [value, label] pairs. */
+export function Select({
+  label, value, onChange, options, disabled, compact,
+}: {
+  label?: string; value: string; onChange: (v: string) => void;
+  options: [string, string][]; disabled?: boolean; compact?: boolean;
+}) {
+  const control = (
+    <select
+      value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}
+      style={{
+        width: '100%', padding: compact ? '6px 10px' : '10px 12px', borderRadius: 'var(--radius-sm)',
+        border: '1px solid var(--border-default)', fontSize: compact ? 'var(--text-sm)' : 'var(--text-md)',
+        color: 'var(--text-strong)', background: 'var(--surface-card)', outline: 'none',
+        cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.6 : 1, textTransform: 'capitalize',
+      }}
+    >
+      {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+    </select>
+  );
+  if (!label) return control;
+  return (
+    <label style={{ display: 'block' }}>
+      <span style={{
+        display: 'block', fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--text-muted)',
+        marginBottom: 6, letterSpacing: 'var(--tracking-wide)',
+      }}>{label}</span>
+      {control}
+    </label>
+  );
+}
+
+/** Subtle danger/ghost action button for destructive row actions. */
+export function MiniButton({ children, onClick, tone = 'default', disabled, title }: {
+  children: React.ReactNode; onClick?: () => void; tone?: 'default' | 'danger'; disabled?: boolean; title?: string;
+}) {
+  const danger = tone === 'danger';
+  return (
+    <button type="button" onClick={onClick} disabled={disabled} title={title} style={{
+      padding: '5px 10px', borderRadius: 'var(--radius-sm)', cursor: disabled ? 'not-allowed' : 'pointer',
+      fontSize: 'var(--text-sm)', fontWeight: 600, whiteSpace: 'nowrap', opacity: disabled ? 0.45 : 1,
+      border: `1px solid ${danger ? 'var(--status-conflict)' : 'var(--border-default)'}`,
+      background: 'var(--surface-card)', color: danger ? 'var(--status-conflict)' : 'var(--text-body)',
+    }}>{children}</button>
+  );
+}
+
 export function Field({
   label, type = 'text', value, onChange, placeholder, autoFocus,
 }: {

@@ -16,6 +16,16 @@ export type Role = (typeof ROLES)[number];
 /** Roles permitted to mutate operational data (events, reservations, tasks). */
 export const WRITE_ROLES: Role[] = ['owner', 'admin', 'ops'];
 
+/** Roles permitted to manage a workspace's team (invite/role/suspend/remove). */
+export const MANAGE_MEMBER_ROLES: Role[] = ['owner', 'admin'];
+
+/** Privilege rank — a manager can only act on members at or below their own rank,
+ *  and only an owner may grant or change the `owner`/`admin` roles. */
+export const ROLE_RANK: Record<Role, number> = { owner: 5, admin: 4, ops: 3, crew: 2, viewer: 1 };
+
+export const MEMBERSHIP_STATUS = ['active', 'invited', 'suspended'] as const;
+export type MembershipStatus = (typeof MEMBERSHIP_STATUS)[number];
+
 /* ------------------------------------------------------------------ */
 /* Fixed status vocabulary — NEVER invent synonyms (see CLAUDE.md §3).  */
 /* ------------------------------------------------------------------ */
@@ -101,8 +111,99 @@ export const transitionSchema = z.object({
   to: z.enum(EVENT_STATUS),
 });
 
+export const chatTurnSchema = z.object({
+  role: z.enum(['user', 'assistant']),
+  content: z.string().min(1).max(2000),
+});
+export type ChatTurn = z.infer<typeof chatTurnSchema>;
+
 export const copilotAskSchema = z.object({
   question: z.string().min(2).max(1000),
+  // Prior turns of the conversation (oldest → newest), so the copilot is a real chat
+  // and can follow up ("what about 300?", "and chairs?"). Capped to keep prompts lean.
+  history: z.array(chatTurnSchema).max(20).optional(),
+});
+
+/* ------------------------------------------------------------------ */
+/* Team management (tenant admin)                                      */
+/* ------------------------------------------------------------------ */
+export const inviteMemberSchema = z.object({
+  email: z.string().email(),
+  name: z.string().min(1).max(120).optional(),
+  role: z.enum(ROLES).default('viewer'),
+});
+export type InviteMemberInput = z.infer<typeof inviteMemberSchema>;
+
+export const updateMemberSchema = z
+  .object({
+    role: z.enum(ROLES).optional(),
+    status: z.enum(MEMBERSHIP_STATUS).optional(),
+  })
+  .refine((b) => b.role !== undefined || b.status !== undefined, {
+    message: 'Provide role and/or status',
+  });
+export type UpdateMemberInput = z.infer<typeof updateMemberSchema>;
+
+/* ------------------------------------------------------------------ */
+/* Platform superadmin                                                 */
+/* ------------------------------------------------------------------ */
+export const provisionTenantSchema = z.object({
+  name: z.string().min(1).max(200),
+  slug: z.string().min(2).max(60).regex(/^[a-z0-9-]+$/, 'lowercase letters, numbers and dashes'),
+  plan: z.enum(['venue', 'single_space', 'network']).default('venue'),
+  ownerEmail: z.string().email(),
+  ownerName: z.string().min(1).max(120),
+  currency: z.string().length(3).default('EUR'),
+  timezone: z.string().min(1).max(64).default('Europe/Tirane'),
+});
+export type ProvisionTenantInput = z.infer<typeof provisionTenantSchema>;
+
+export const updateTenantStatusSchema = z.object({
+  status: z.enum(['active', 'suspended']),
+});
+
+export const updateUserAdminSchema = z.object({
+  isPlatformAdmin: z.boolean(),
+});
+
+/* ------------------------------------------------------------------ */
+/* Self-serve onboarding (any business registers its own workspace)    */
+/* ------------------------------------------------------------------ */
+export const registerVenueSchema = z.object({
+  businessName: z.string().min(2).max(120),
+  ownerName: z.string().min(1).max(120),
+  email: z.string().email(),
+  password: z.string().min(8).max(128),
+  venueType: z.string().max(60).optional(),
+  currency: z.string().length(3).default('EUR'),
+  timezone: z.string().min(1).max(64).default('Europe/Tirane'),
+});
+export type RegisterVenueInput = z.infer<typeof registerVenueSchema>;
+
+/** The AI reads a free-text description of the building and proposes its spaces. */
+export const onboardingPlanSchema = z.object({
+  description: z.string().min(10).max(4000),
+});
+
+export const SPACE_KIND_VALUES = ['hall', 'corridor', 'entrance', 'outdoor', 'unit'] as const;
+const onboardingSpaceSchema = z.object({
+  name: z.string().min(1).max(120),
+  kind: z.enum(SPACE_KIND_VALUES).default('hall'),
+  capacity: z.number().int().nonnegative().default(0),
+  floor: z.string().max(40).optional(),
+});
+const onboardingAssetSchema = z.object({
+  name: z.string().min(1).max(80),
+  category: z.enum(['seating', 'tables', 'audio', 'video', 'staging', 'misc']).default('misc'),
+  qty: z.number().int().nonnegative().default(0),
+});
+export type OnboardingSpace = z.infer<typeof onboardingSpaceSchema>;
+export type OnboardingAsset = z.infer<typeof onboardingAssetSchema>;
+
+/** Apply the (possibly user-edited) proposal — create the spaces + asset catalog. */
+export const onboardingApplySchema = z.object({
+  spaces: z.array(onboardingSpaceSchema).min(1).max(40),
+  assetTypes: z.array(onboardingAssetSchema).max(20).optional(),
 });
 
 /* ------------------------------------------------------------------ */
@@ -113,6 +214,7 @@ export interface AccessClaims {
   email: string;
   tenant_id: string | null; // active tenant; null until a workspace is chosen
   role: Role | null;
+  platform_admin?: boolean; // true for platform superadmins (cross-tenant back-office)
 }
 
 export interface TenantSummary {

@@ -41,3 +41,8 @@ apps/desktop/renderer/
 
 # Drizzle local artifacts kept (migrations are checked in); ignore caches only
 apps/api/drizzle/meta/_journal.bak
+
+# Playwright (browser agent) run artifacts — reports & traces are reproducible
+apps/web/test-results/
+apps/web/playwright-report/
+apps/web/.playwright/

@@ -25,7 +25,7 @@ const tsU = () => timestamp('updated_at', { withTimezone: true }).defaultNow().n
 /* ---- Enums ---- */
 export const roleEnum = pgEnum('role', ['owner', 'admin', 'ops', 'crew', 'viewer']);
 export const membershipStatusEnum = pgEnum('membership_status', ['active', 'invited', 'suspended']);
-export const spaceKindEnum = pgEnum('space_kind', ['hall', 'corridor', 'entrance', 'outdoor']);
+export const spaceKindEnum = pgEnum('space_kind', ['hall', 'corridor', 'entrance', 'outdoor', 'unit']);
 export const assetCategoryEnum = pgEnum('asset_category', ['seating', 'tables', 'audio', 'video', 'staging', 'misc']);
 export const assetStatusEnum = pgEnum('asset_status', ['available', 'reserved', 'in_setup', 'maintenance']);
 export const requestChannelEnum = pgEnum('request_channel', ['web', 'mobile', 'email', 'form']);
@@ -63,6 +63,9 @@ export const user = pgTable('user', {
   passwordHash: text('password_hash'),
   avatarUrl: text('avatar_url'),
   authProvider: text('auth_provider').notNull().default('password'),
+  // Platform superadmin — manages tenants & users across the whole platform.
+  // Global flag (the user table is not tenant-scoped / not under RLS).
+  isPlatformAdmin: boolean('is_platform_admin').notNull().default(false),
   createdAt: ts(),
   updatedAt: tsU(),
 });
@@ -96,6 +99,12 @@ export const space = pgTable(
     color: text('color'),
     features: jsonb('features').$type<string[]>().default([]),
     floor: text('floor'),
+    // Real-building model (e.g. the Pyramid of Tirana): floorLevel orders floors
+    // (-1 basement, 0 ground, 1, 3…) and unitCode is the radial unit number on the
+    // floor plan (e.g. `U-07`). Both nullable for venues that don't model units.
+    floorLevel: integer('floor_level'),
+    unitCode: text('unit_code'),
+    tenantName: text('tenant_name'), // occupant/brand in this unit (e.g. "TUTO"), if leased
     createdAt: ts(),
     updatedAt: tsU(),
   },

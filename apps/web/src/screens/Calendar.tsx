@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useApi } from '../lib/useApi';
 import { Card } from '../components/ui';
+import { EventDetail } from './EventDetail';
 import type { EventStatus } from '@flowchestra/shared';
 
 interface Ev {
@@ -16,6 +17,7 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 export function Calendar() {
   const { data, loading } = useApi<Ev[]>('/events');
   const events = data ?? [];
+  const [selected, setSelected] = useState<string | null>(null);
 
   // Default to the month with the most events (the seed clusters around Oct 2026).
   const defaultMonth = useMemo(() => {
@@ -62,6 +64,8 @@ export function Calendar() {
     return { year: c.year + Math.floor(m / 12), month: ((m % 12) + 12) % 12 };
   });
 
+  if (selected) return <EventDetail id={selected} onBack={() => setSelected(null)} />;
+
   return (
     <div style={{ maxWidth: 'var(--content-max)' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 18 }}>
@@ -84,9 +88,9 @@ export function Calendar() {
                 <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginBottom: 6 }}>{d}</div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                   {(byDay.get(d) ?? []).map((e) => (
-                    <div key={e.id} title={`${e.name} · ${e.attendees} pax`} style={{
+                    <div key={e.id} onClick={() => setSelected(e.id)} title={`${e.name} · ${e.attendees} pax`} style={{
                       borderLeft: `3px solid ${e.spaceColor ?? 'var(--concrete-400)'}`,
-                      background: 'var(--surface-sunken)', borderRadius: 'var(--radius-xs)', padding: '5px 7px',
+                      background: 'var(--surface-sunken)', borderRadius: 'var(--radius-xs)', padding: '5px 7px', cursor: 'pointer',
                     }}>
                       <div style={{ fontSize: 'var(--text-2xs)', fontWeight: 600, color: 'var(--text-strong)', lineHeight: 1.2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{e.name}</div>
                       <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-2xs)', color: 'var(--text-muted)' }}>{e.spaceName ?? '—'}</div>

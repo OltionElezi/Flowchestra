@@ -10,11 +10,16 @@ import {
   transitionSchema,
   eventRequestSchema,
   copilotAskSchema,
+  inviteMemberSchema,
+  updateMemberSchema,
   canTransition,
+  EVENT_TRANSITIONS,
+  ROLE_RANK,
   REALTIME_EVENTS,
   type EventStatus,
+  type Role,
 } from '@flowchestra/shared';
-import { schema, withTenant } from '../db/client.js';
+import { db, schema, withTenant } from '../db/client.js';
 import { availabilityByType } from '../services/availability.js';
 import { audit } from '../services/audit.js';
 import { emitToTenant } from '../socket.js';
@@ -22,11 +27,47 @@ import { HttpError } from '../plugins/auth.js';
 import { parseIntake, askCopilot } from '../services/ai.js';
 import { matchSpaces } from '../services/matching.js';
 import { buildTaskPlan } from '../services/plan.js';
+import { detectConflicts } from '../services/conflicts.js';
 
 export async function workspaceRoutes(app: FastifyInstance) {
   /* ---- Spaces ---- */
   app.get('/spaces', { onRequest: app.requireTenant }, (req) =>
     withTenant(req.ctx, (tx) => tx.select().from(schema.space).orderBy(schema.space.name)),
+  );
+
+  /* ---- Building view: spaces grouped by floor, with the next event per space ----
+     Models a real venue (e.g. the Pyramid of Tirana: Kati -1/0/1/3, each a ring of
+     numbered radial units). Floors are ordered by floor_level. */
+  app.get('/building', { onRequest: app.requireTenant }, (req) =>
+    withTenant(req.ctx, async (tx) => {
+      const spaces = await tx.select().from(schema.space).orderBy(asc(schema.space.unitCode), asc(schema.space.name));
+      // Next/active event per space (upcoming or in-flight), to show occupancy.
+      const live = await tx
+        .select({
+          id: schema.event.id, name: schema.event.name, status: schema.event.status,
+          startsAt: schema.event.startsAt, spaceId: schema.event.spaceId,
+        })
+        .from(schema.event)
+        .where(inArray(schema.event.status, ['approved', 'scheduled', 'setup', 'live']))
+        .orderBy(asc(schema.event.startsAt));
+      const nextBySpace = new Map<string, { id: string; name: string; status: string; startsAt: Date | null }>();
+      for (const e of live) {
+        if (e.spaceId && !nextBySpace.has(e.spaceId)) nextBySpace.set(e.spaceId, e);
+      }
+
+      // Group into floors ordered by level (nulls last).
+      const byFloor = new Map<string, { floor: string; floorLevel: number | null; spaces: unknown[] }>();
+      for (const s of spaces) {
+        const key = s.floor ?? 'Unassigned';
+        if (!byFloor.has(key)) byFloor.set(key, { floor: key, floorLevel: s.floorLevel, spaces: [] });
+        byFloor.get(key)!.spaces.push({ ...s, nextEvent: nextBySpace.get(s.id) ?? null });
+      }
+      const floors = [...byFloor.values()].sort((a, b) => {
+        const al = a.floorLevel ?? 99, bl = b.floorLevel ?? 99;
+        return al - bl;
+      });
+      return { floors, totals: { floors: floors.length, spaces: spaces.length, occupied: nextBySpace.size } };
+    }),
   );
 
   /* ---- Inventory / availability ---- */
@@ -73,6 +114,46 @@ export async function workspaceRoutes(app: FastifyInstance) {
       }),
   );
 
+  // Single event — the full operational picture for one event (the detail page).
+  app.get<{ Params: { id: string } }>('/events/:id', { onRequest: app.requireTenant }, (req) =>
+    withTenant(req.ctx, async (tx) => {
+      const [ev] = await tx
+        .select({
+          id: schema.event.id, name: schema.event.name, type: schema.event.type,
+          status: schema.event.status, attendees: schema.event.attendees, readiness: schema.event.readiness,
+          startsAt: schema.event.startsAt, endsAt: schema.event.endsAt, spaceId: schema.event.spaceId,
+          spaceName: schema.space.name, spaceColor: schema.space.color, spaceFloor: schema.space.floor,
+        })
+        .from(schema.event)
+        .leftJoin(schema.space, eq(schema.event.spaceId, schema.space.id))
+        .where(eq(schema.event.id, req.params.id));
+      if (!ev) throw new HttpError(404, 'Event not found');
+
+      const tasks = await tx.select().from(schema.task).where(eq(schema.task.eventId, ev.id)).orderBy(asc(schema.task.createdAt));
+      const [q] = await tx.select().from(schema.quote).where(eq(schema.quote.eventId, ev.id)).orderBy(desc(schema.quote.createdAt)).limit(1);
+      const lines = q ? await tx.select().from(schema.quoteLine).where(eq(schema.quoteLine.quoteId, q.id)) : [];
+      const reservations = await tx
+        .select({
+          id: schema.reservation.id, qty: schema.reservation.qty, status: schema.reservation.status,
+          startsAt: schema.reservation.startsAt, endsAt: schema.reservation.endsAt, typeName: schema.assetType.name,
+        })
+        .from(schema.reservation)
+        .leftJoin(schema.assetType, eq(schema.reservation.resourceId, schema.assetType.id))
+        .where(eq(schema.reservation.eventId, ev.id));
+      const recorded = await tx.select().from(schema.conflict).where(eq(schema.conflict.eventId, ev.id));
+      const detected = (await detectConflicts(tx)).filter((c) => c.eventIds.includes(ev.id));
+
+      return {
+        event: ev,
+        tasks,
+        quote: q ? { id: q.id, total: q.total, currency: q.currency, status: q.status, lines } : null,
+        reservations,
+        conflicts: { recorded, detected },
+        nextActions: EVENT_TRANSITIONS[ev.status as EventStatus],
+      };
+    }),
+  );
+
   // Workflow transition — guarded by the state machine, audited, broadcast in realtime.
   app.post<{ Params: { id: string }; Body: { to: EventStatus } }>(
     '/events/:id/transition',
@@ -99,13 +180,24 @@ export async function workspaceRoutes(app: FastifyInstance) {
           before: { status: current.status },
           after: { status: to },
         });
-        return updated;
+        // Generate a real notification for this workflow change (tenant-wide).
+        const [note] = await tx
+          .insert(schema.notification)
+          .values({
+            tenantId: req.ctx.tenantId!,
+            kind: 'workflow',
+            title: `${updated.name} → ${to}`,
+            body: `Moved from ${current.status} to ${to}.`,
+          })
+          .returning();
+        return { updated, note };
       });
       emitToTenant(req.ctx.tenantId!, REALTIME_EVENTS.eventChanged, {
-        id: result.id,
-        status: result.status,
+        id: result.updated.id,
+        status: result.updated.status,
       });
-      return result;
+      emitToTenant(req.ctx.tenantId!, REALTIME_EVENTS.notification, result.note);
+      return result.updated;
     },
   );
 
@@ -134,24 +226,31 @@ export async function workspaceRoutes(app: FastifyInstance) {
         .from(schema.conflict)
         .where(eq(schema.conflict.status, 'open'));
       const [spaceCount] = await tx.select({ n: sql<number>`count(*)::int` }).from(schema.space);
+      const detectedConflicts = await detectConflicts(tx); // live venue/resource scan
 
       return {
         events,
         inventory,
+        detectedConflicts,
         kpis: {
           upcomingEvents: events.length,
-          openConflicts: openConflicts?.n ?? 0,
+          openConflicts: (openConflicts?.n ?? 0) + detectedConflicts.length,
           spaces: spaceCount?.n ?? 0,
         },
       };
     }),
   );
 
-  /* ---- Conflicts ---- */
+  /* ---- Conflicts (recorded) ---- */
   app.get('/conflicts', { onRequest: app.requireTenant }, (req) =>
     withTenant(req.ctx, (tx) =>
       tx.select().from(schema.conflict).where(eq(schema.conflict.status, 'open')).orderBy(desc(schema.conflict.createdAt)),
     ),
+  );
+
+  /* ---- Active conflict detection: scan live data for venue/resource clashes ---- */
+  app.get('/conflicts/scan', { onRequest: app.requireTenant }, (req) =>
+    withTenant(req.ctx, async (tx) => ({ detected: await detectConflicts(tx) })),
   );
 
   /* ---- Notifications ---- */
@@ -181,13 +280,21 @@ export async function workspaceRoutes(app: FastifyInstance) {
     });
   });
 
-  /* ---- Copilot: grounded read-only Q&A ---- */
+  /* ---- Copilot: grounded chat Q&A (multi-turn) ---- */
   app.post('/copilot/ask', { onRequest: app.requireTenant }, async (req) => {
-    const { question } = copilotAskSchema.parse(req.body);
+    const { question, history } = copilotAskSchema.parse(req.body);
     return withTenant(req.ctx, async (tx) => {
       const inventory = await availabilityByType(tx);
       const spaces = await tx.select().from(schema.space);
-      return askCopilot(question, { inventory, spaces });
+      // Upcoming/active events so the copilot knows which spaces are taken and what's next.
+      const events = await tx
+        .select({ name: schema.event.name, status: schema.event.status, startsAt: schema.event.startsAt, spaceName: schema.space.name })
+        .from(schema.event)
+        .leftJoin(schema.space, eq(schema.event.spaceId, schema.space.id))
+        .where(inArray(schema.event.status, ['proposal', 'approved', 'scheduled', 'setup', 'live']))
+        .orderBy(asc(schema.event.startsAt))
+        .limit(20);
+      return askCopilot(question, { inventory, spaces, events }, history);
     });
   });
 
@@ -346,10 +453,21 @@ export async function workspaceRoutes(app: FastifyInstance) {
           tenantId: req.ctx.tenantId!, actorId: req.ctx.userId, action: 'reservation.create',
           entity: 'event', entityId: ev.id, after: { items: body.items },
         });
-        return reservations;
+        const heldQty = body.items.reduce((sum, i) => sum + i.qty, 0);
+        const [note] = await tx
+          .insert(schema.notification)
+          .values({
+            tenantId: req.ctx.tenantId!,
+            kind: 'reserved',
+            title: 'Assets reserved',
+            body: `${heldQty} item(s) held for ${ev.name}.`,
+          })
+          .returning();
+        return { reservations, note };
       });
       emitToTenant(req.ctx.tenantId!, REALTIME_EVENTS.reservationChanged, { eventId: req.params.id });
-      return result;
+      emitToTenant(req.ctx.tenantId!, REALTIME_EVENTS.notification, result.note);
+      return result.reservations;
     },
   );
 
@@ -411,6 +529,7 @@ export async function workspaceRoutes(app: FastifyInstance) {
       tx
         .select({
           id: schema.membership.id,
+          userId: schema.membership.userId,
           name: schema.user.name,
           email: schema.user.email,
           avatarUrl: schema.user.avatarUrl,
@@ -422,6 +541,114 @@ export async function workspaceRoutes(app: FastifyInstance) {
         .where(eq(schema.membership.tenantId, req.ctx.tenantId!))
         .orderBy(asc(schema.user.name)),
     ),
+  );
+
+  /* ---- Team management (owner/admin) ----
+     Privilege rules (enforced server-side; the UI mirrors them): only an owner may
+     grant/modify the owner & admin roles or act on an owner/admin; an admin manages
+     ops/crew/viewer; and the LAST active owner can never be demoted, suspended or
+     removed (a workspace must always have an owner). */
+  const actorRole = (req: { auth?: { role: Role | null } }) => req.auth?.role as Role;
+  const outranks = (actor: Role, target: Role) =>
+    actor === 'owner' || (actor === 'admin' && ROLE_RANK[target] < ROLE_RANK['admin']);
+
+  // Invite a user to the active workspace (creates the user if new; membership = invited).
+  app.post('/members', { onRequest: app.requireRole('owner', 'admin') }, async (req) => {
+    const { email, name, role } = inviteMemberSchema.parse(req.body);
+    const actor = actorRole(req);
+    if (!outranks(actor, role)) {
+      throw new HttpError(403, `Your role can't grant "${role}"`);
+    }
+    // Find-or-create the user on the GLOBAL table (not RLS-scoped).
+    const lower = email.toLowerCase();
+    let [u] = await db.select().from(schema.user).where(eq(schema.user.email, lower));
+    if (!u) {
+      [u] = await db
+        .insert(schema.user)
+        .values({ email: lower, name: name ?? lower.split('@')[0], passwordHash: null })
+        .returning();
+    }
+    return withTenant(req.ctx, async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(schema.membership)
+        .where(and(eq(schema.membership.tenantId, req.ctx.tenantId!), eq(schema.membership.userId, u.id)));
+      if (existing) throw new HttpError(409, 'Already a member of this workspace');
+      const [created] = await tx
+        .insert(schema.membership)
+        .values({ tenantId: req.ctx.tenantId!, userId: u.id, role, status: 'invited' })
+        .returning();
+      await audit(tx, {
+        tenantId: req.ctx.tenantId!, actorId: req.ctx.userId, action: 'member.invite',
+        entity: 'membership', entityId: created.id, after: { email: lower, role },
+      });
+      return { id: created.id, userId: u.id, name: u.name, email: u.email, role: created.role, status: created.status };
+    });
+  });
+
+  // Update a member's role and/or status (suspend / reactivate / change role).
+  app.patch<{ Params: { id: string } }>(
+    '/members/:id',
+    { onRequest: app.requireRole('owner', 'admin') },
+    async (req) => {
+      const body = updateMemberSchema.parse(req.body);
+      const actor = actorRole(req);
+      return withTenant(req.ctx, async (tx) => {
+        const [target] = await tx.select().from(schema.membership).where(eq(schema.membership.id, req.params.id));
+        if (!target) throw new HttpError(404, 'Member not found');
+        if (!outranks(actor, target.role)) throw new HttpError(403, `Your role can't manage a "${target.role}"`);
+        if (body.role && !outranks(actor, body.role)) throw new HttpError(403, `Your role can't grant "${body.role}"`);
+
+        // Protect the last active owner from being demoted or suspended.
+        const demotingOwner = target.role === 'owner' && (body.role && body.role !== 'owner');
+        const suspendingOwner = target.role === 'owner' && body.status && body.status !== 'active';
+        if (demotingOwner || suspendingOwner) {
+          const owners = await tx
+            .select({ id: schema.membership.id })
+            .from(schema.membership)
+            .where(and(eq(schema.membership.role, 'owner'), eq(schema.membership.status, 'active')));
+          if (owners.length <= 1) throw new HttpError(409, 'A workspace must keep at least one active owner');
+        }
+        const [updated] = await tx
+          .update(schema.membership)
+          .set({ ...(body.role ? { role: body.role } : {}), ...(body.status ? { status: body.status } : {}), updatedAt: new Date() })
+          .where(eq(schema.membership.id, req.params.id))
+          .returning();
+        await audit(tx, {
+          tenantId: req.ctx.tenantId!, actorId: req.ctx.userId, action: 'member.update',
+          entity: 'membership', entityId: updated.id,
+          before: { role: target.role, status: target.status }, after: { role: updated.role, status: updated.status },
+        });
+        return updated;
+      });
+    },
+  );
+
+  // Remove a member from the active workspace (deletes the membership, not the user).
+  app.delete<{ Params: { id: string } }>(
+    '/members/:id',
+    { onRequest: app.requireRole('owner', 'admin') },
+    async (req) => {
+      const actor = actorRole(req);
+      return withTenant(req.ctx, async (tx) => {
+        const [target] = await tx.select().from(schema.membership).where(eq(schema.membership.id, req.params.id));
+        if (!target) throw new HttpError(404, 'Member not found');
+        if (!outranks(actor, target.role)) throw new HttpError(403, `Your role can't remove a "${target.role}"`);
+        if (target.role === 'owner') {
+          const owners = await tx
+            .select({ id: schema.membership.id })
+            .from(schema.membership)
+            .where(and(eq(schema.membership.role, 'owner'), eq(schema.membership.status, 'active')));
+          if (owners.length <= 1) throw new HttpError(409, 'A workspace must keep at least one active owner');
+        }
+        await tx.delete(schema.membership).where(eq(schema.membership.id, req.params.id));
+        await audit(tx, {
+          tenantId: req.ctx.tenantId!, actorId: req.ctx.userId, action: 'member.remove',
+          entity: 'membership', entityId: target.id, before: { role: target.role },
+        });
+        return { id: target.id, removed: true };
+      });
+    },
   );
 
   /* ---- Quotes / invoices (billing) ---- */

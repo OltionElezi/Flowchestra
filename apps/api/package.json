@@ -12,7 +12,8 @@
     "db:migrate": "tsx src/db/migrate.ts",
     "db:seed": "tsx src/db/seed.ts",
     "bots": "tsx src/bots/run.ts",
-    "bots:watch": "tsx src/bots/run.ts --watch 12"
+    "bots:watch": "tsx src/bots/run.ts --watch 12",
+    "ai:eval": "tsx src/ai/eval.ts"
   },
   "dependencies": {
     "@fastify/cors": "^9.0.1",

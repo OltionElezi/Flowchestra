@@ -13,6 +13,7 @@ export default defineConfig({
   base: process.env.VITE_BASE || '/',
   server: {
     port: 5173,
+    host: true, // bind 0.0.0.0 so the app is reachable on the LAN (phone over WiFi/hotspot)
     fs: { allow: [repoRoot] },
   },
 });

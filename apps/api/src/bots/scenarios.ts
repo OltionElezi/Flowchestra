@@ -118,6 +118,23 @@ export function buildScenarios(bots: Bots): Scenario[] {
       const r = await b.get('/dashboard');
       assertStatus(r, 403, 'select a workspace first');
     }),
+    // Regression: the browser client sends bodyless POSTs (e.g. tenant switch) with
+    // `Content-Type: application/json` and an empty body. Fastify rejects that with
+    // "Body cannot be empty…", which broke login in the web app. Drive it the same way.
+    S('Tenancy', 'browser-style bodyless switch (empty body + JSON header) → 200', async () => {
+      const b = new Bot('t');
+      await b.login(DEMO.email, DEMO.password);
+      const me = await b.get<{ tenants: { id: string; slug: string }[] }>('/me');
+      const pyramid = me.body.tenants.find((t) => t.slug === 'pyramid')!;
+      const res = await fetch(`${BASE}/tenants/${pyramid.id}/switch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${b.access}` },
+        // no body — exactly what fetch sends for `api(path, { method: 'POST' })`
+      });
+      assertStatus({ status: res.status }, 200, 'bodyless switch accepted');
+      const body = (await res.json()) as { access?: string; role?: string };
+      assert(typeof body.access === 'string' && body.role === 'owner', 'switch returned scoped token');
+    }),
 
     /* ---------------- RLS isolation ---------------- */
     S('Isolation', 'Opera (viewer) sees none of Pyramid events', async () => {
@@ -163,6 +180,28 @@ export function buildScenarios(bots: Bots): Scenario[] {
     S('RBAC', 'viewer cannot change workspace settings → 403', async () => {
       const r = await viewer.patch('/tenant', { accent: '#1e9e57' });
       assertStatus(r, 403, 'viewer settings denied');
+    }),
+    S('RBAC', 'admin account: reads audit, manages members, but not platform back-office', async () => {
+      const b = new Bot('admin');
+      await b.login('admin@flowchestra.dev', DEMO.password);
+      await b.switchTo('pyramid');
+      assertEq(b.role, 'admin', 'admin role on Pyramid');
+      assertStatus(await b.get('/audit'), 200, 'admin reads audit');
+      const inv = await b.post<{ id: string }>('/members', { email: `admininv+${Date.now()}@flowchestra.test`, role: 'crew' });
+      assertStatus(inv, 200, 'admin invites a member');
+      await b.del(`/members/${inv.body.id}`); // cleanup
+      assertStatus(await b.get('/admin/overview'), 403, 'admin is NOT a platform superadmin');
+    }),
+    S('RBAC', 'crew can read tasks but cannot toggle them → 403', async () => {
+      const b = new Bot('crew');
+      await b.login('genti@flowchestra.dev', DEMO.password);
+      await b.switchTo('pyramid');
+      assertEq(b.role, 'crew', 'crew role on Pyramid');
+      const events = await b.get<{ id: string }[]>('/events');
+      const tasks = await b.get<{ id: string }[]>(`/events/${events.body[0].id}/tasks`);
+      assertStatus(tasks, 200, 'crew reads the task plan');
+      const toggle = await b.patch(`/tasks/${tasks.body[0].id}`, { done: true });
+      assertStatus(toggle, 403, 'crew cannot tick tasks (write role required)');
     }),
 
     /* ---------------- Read pages ---------------- */
@@ -212,6 +251,110 @@ export function buildScenarios(bots: Bots): Scenario[] {
       const r = await owner.get<{ status: string }[]>('/conflicts');
       assertStatus(r, 200, '/conflicts');
       assert(r.body.every((c) => c.status === 'open'), 'only open conflicts returned');
+    }),
+    S('Pages', 'conflict scan detects the seeded venue double-booking', async () => {
+      const r = await owner.get<{ detected: { kind: string; detail: string }[] }>('/conflicts/scan');
+      assertStatus(r, 200, '/conflicts/scan');
+      assert(r.body.detected.some((c) => c.kind === 'venue'), 'venue double-booking detected (Blue Hall overlap)');
+    }),
+    S('Pages', 'copilot is a multi-turn chat (accepts history)', async () => {
+      const r = await owner.post<{ answer: string; source: string }>('/copilot/ask', {
+        question: 'and what about 300?',
+        history: [
+          { role: 'user', content: 'Can we host 200 people?' },
+          { role: 'assistant', content: 'Yes, Blue Hall fits 200 (capacity 220).' },
+        ],
+      });
+      assertStatus(r, 200, 'copilot chat');
+      assert(r.body.answer && r.body.answer.length > 0, 'follow-up answered with context');
+    }),
+    S('Pages', 'four main halls are on floors 0 and -1 (per the brief)', async () => {
+      const r = await owner.get<{ floors: { floorLevel: number; spaces: { name: string; kind: string }[] }[] }>('/building');
+      const hallFloor = new Map<string, number>();
+      for (const f of r.body.floors) for (const s of f.spaces) if (s.kind === 'hall') hallFloor.set(s.name, f.floorLevel);
+      for (const h of ['Blue Hall', 'Orange Hall', 'Green Hall', 'Yellow Hall']) {
+        assert([0, -1].includes(hallFloor.get(h)!), `${h} is on floor 0 or -1 (got ${hallFloor.get(h)})`);
+      }
+    }),
+    S('Pages', 'building groups spaces into ordered floors', async () => {
+      const r = await owner.get<{ floors: { floor: string; floorLevel: number; spaces: unknown[] }[]; totals: { floors: number; spaces: number } }>('/building');
+      assertStatus(r, 200, '/building');
+      assert(r.body.floors.length >= 3, 'Pyramid has multiple floors (Kati -1/0/1/3)');
+      const levels = r.body.floors.map((f) => f.floorLevel);
+      assert(levels.every((l, i) => i === 0 || l >= levels[i - 1]), 'floors ordered by level');
+      assert(r.body.totals.spaces >= r.body.floors.length, 'spaces counted across floors');
+    }),
+
+    /* ---------------- Team management (tenant admin) ---------------- */
+    S('Team', 'owner invites, re-roles, suspends and removes a member', async () => {
+      const email = `invite+${Date.now()}@flowchestra.test`;
+      const inv = await owner.post<{ id: string; status: string; role: string }>('/members', { email, name: 'Invited Bot', role: 'crew' });
+      assertStatus(inv, 200, 'invite');
+      assertEq(inv.body.status, 'invited', 'starts invited');
+      try {
+        const up = await owner.patch<{ role: string }>(`/members/${inv.body.id}`, { role: 'ops' });
+        assertStatus(up, 200, 'change role'); assertEq(up.body.role, 'ops', 'role updated');
+        const sus = await owner.patch<{ status: string }>(`/members/${inv.body.id}`, { status: 'suspended' });
+        assertEq(sus.body.status, 'suspended', 'suspended');
+      } finally {
+        const del = await owner.del(`/members/${inv.body.id}`);
+        assertStatus(del, 200, 'remove member');
+      }
+    }),
+    S('Team', 'viewer cannot manage members → 403', async () => {
+      const r = await viewer.post('/members', { email: 'nope@flowchestra.test', role: 'viewer' });
+      assertStatus(r, 403, 'viewer invite denied');
+    }),
+    S('Team', 'admin cannot grant owner (rank guard) → 403', async () => {
+      // ops bot is a writer but not admin; use it to prove rank guard on invite role.
+      const r = await ops.post('/members', { email: `rank+${Date.now()}@flowchestra.test`, role: 'owner' });
+      assert(r.status === 403, `ops can't grant owner, got ${r.status}`);
+    }),
+    S('Team', 'last active owner is protected from removal', async () => {
+      const members = await owner.get<{ id: string; role: string; status: string; email: string }[]>('/members');
+      const ownerRow = members.body.find((m) => m.email === DEMO.email && m.role === 'owner');
+      assert(!!ownerRow, 'demo owner present');
+      const r = await owner.del(`/members/${ownerRow!.id}`);
+      assertStatus(r, 409, 'cannot remove the last owner');
+    }),
+
+    /* ---------------- Platform superadmin ---------------- */
+    S('Platform', 'demo user is a platform admin', async () => {
+      const me = await owner.get<{ user: { isPlatformAdmin: boolean } }>('/me');
+      assertEq(me.body.user.isPlatformAdmin, true, 'demo is platform admin');
+    }),
+    S('Platform', 'overview aggregates across all tenants', async () => {
+      const r = await owner.get<{ kpis: { tenants: number; users: number }; tenants: { name: string; members: number }[] }>('/admin/overview');
+      assertStatus(r, 200, '/admin/overview');
+      assert(r.body.kpis.tenants >= 3, 'sees all 3 tenants (cross-tenant, RLS-bypassed)');
+      assert(r.body.tenants.some((t) => t.name === 'Pyramid of Tirana' && t.members >= 4), 'per-tenant counts present');
+    }),
+    S('Platform', 'provision a new tenant + its owner, then suspend it', async () => {
+      const slug = `bot-venue-${Date.now()}`;
+      const prov = await owner.post<{ tenant: { id: string; status: string }; owner: { email: string } }>('/admin/tenants', {
+        name: 'Bot Venue', slug, plan: 'venue', ownerName: 'Bot Owner', ownerEmail: `${slug}@flowchestra.test`,
+      });
+      assertStatus(prov, 200, 'provision');
+      assertEq(prov.body.tenant.status, 'active', 'new tenant active');
+      const sus = await owner.patch<{ status: string }>(`/admin/tenants/${prov.body.tenant.id}`, { status: 'suspended' });
+      assertEq(sus.body.status, 'suspended', 'tenant suspended');
+    }),
+    S('Platform', 'grant then revoke platform-admin on another user', async () => {
+      const users = await owner.get<{ id: string; email: string; isPlatformAdmin: boolean }[]>('/admin/users');
+      const genti = users.body.find((u) => u.email === 'genti@flowchestra.dev')!;
+      const grant = await owner.patch<{ isPlatformAdmin: boolean }>(`/admin/users/${genti.id}`, { isPlatformAdmin: true });
+      assertEq(grant.body.isPlatformAdmin, true, 'granted');
+      const revoke = await owner.patch<{ isPlatformAdmin: boolean }>(`/admin/users/${genti.id}`, { isPlatformAdmin: false });
+      assertEq(revoke.body.isPlatformAdmin, false, 'revoked');
+    }),
+    S('Platform', 'non-admin user is refused the back-office → 403', async () => {
+      // A freshly registered user has no platform-admin claim.
+      const b = new Bot('t');
+      const email = `plain+${Date.now()}@flowchestra.test`;
+      const reg = await b.post<{ access: string }>('/auth/register', { email, password: 'botpassword1', name: 'Plain' });
+      b.access = reg.body.access;
+      const r = await b.get('/admin/overview');
+      assertStatus(r, 403, 'platform back-office gated');
     }),
 
     /* ---------------- Intake → match → quote → reserve ---------------- */
@@ -278,6 +421,18 @@ export function buildScenarios(bots: Bots): Scenario[] {
     }),
 
     /* ---------------- Workflow state machine ---------------- */
+    S('Workflow', 'event detail aggregates plan/quote/reservations + next actions', async () => {
+      const id = await createEvent(owner, 'Bot detail aggregate', 50);
+      try {
+        const r = await owner.get<{ event: { status: string }; tasks: unknown[]; quote: unknown; nextActions: string[] }>(`/events/${id}`);
+        assertStatus(r, 200, '/events/:id');
+        assertEq(r.body.event.status, 'review', 'new event is in review');
+        assert(r.body.tasks.length >= 8, 'auto task plan present in detail');
+        assert(r.body.nextActions.includes('proposal'), 'next action proposal offered');
+      } finally {
+        await owner.del(`/events/${id}`);
+      }
+    }),
     S('Workflow', 'legal transition review → proposal', async () => {
       const id = await createEvent(owner, 'Bot workflow legal', 40);
       try {
@@ -342,6 +497,100 @@ export function buildScenarios(bots: Bots): Scenario[] {
       assertEq(r.body.branding.accent, '#1e9e57', 'accent persisted');
       const revert = await owner.patch('/tenant', { accent: '#2d6fe0' }); // Pyramid default (Blue Hall)
       assertStatus(revert, 200, 'revert accent');
+    }),
+
+    /* ---------------- Self-serve onboarding ---------------- */
+    S('Onboarding', 'each seeded workspace has its OWN events (multi-tenant data)', async () => {
+      const amphi = await ops.get<unknown[]>('/events'); // demo @ Amphitheatre
+      const opera = await viewer.get<unknown[]>('/events'); // demo @ Opera
+      assert(amphi.body.length >= 1, 'Amphitheatre has its own events');
+      assert(opera.body.length >= 1, 'Opera has its own events');
+    }),
+    S('Onboarding', 'register a venue → AI onboarding → isolated workspace', async () => {
+      const b = new Bot('founder');
+      const stamp = Date.now();
+      const reg = await b.post<{ access: string; tenant: { id: string; name: string }; role: string }>('/onboarding/register', {
+        businessName: `Test Venue ${stamp}`, ownerName: 'Test Founder', email: `founder+${stamp}@flowchestra.test`, password: 'venuepass1',
+      });
+      assertStatus(reg, 200, 'register venue');
+      assertEq(reg.body.role, 'owner', 'registrant is owner');
+      b.access = reg.body.access; // already tenant-scoped
+
+      const empty = await b.get<unknown[]>('/spaces');
+      assertEq(empty.body.length, 0, 'new workspace starts empty');
+
+      const plan = await b.post<{ spaces: unknown[] }>('/onboarding/plan', { description: 'A small theatre with a main stage for 200 people and a foyer for 80.' });
+      assertStatus(plan, 200, 'AI onboarding plan');
+      assert(plan.body.spaces.length > 0, 'AI proposed spaces');
+
+      const applied = await b.post<{ spaces: number }>('/onboarding/apply', { spaces: plan.body.spaces, assetTypes: [] });
+      assert(applied.body.spaces > 0, 'spaces created');
+      const after = await b.get<{ id: string }[]>('/spaces');
+      assertEq(after.body.length, applied.body.spaces, 'workspace now has its spaces');
+
+      // Isolation: the Pyramid owner cannot see this new tenant's spaces (RLS).
+      const pyr = await owner.get<{ id: string }[]>('/spaces');
+      const pyrIds = new Set(pyr.body.map((s) => s.id));
+      assert(after.body.every((s) => !pyrIds.has(s.id)), 'new tenant spaces invisible to Pyramid');
+    }),
+    S('Onboarding', 'registering a duplicate email → 409', async () => {
+      const b = new Bot('dupe');
+      const r = await b.post('/onboarding/register', { businessName: 'Dupe Venue', ownerName: 'Dupe', email: DEMO.email, password: 'whatever12' });
+      assertStatus(r, 409, 'duplicate email rejected');
+    }),
+    S('Onboarding', 'register honours chosen currency + timezone', async () => {
+      const b = new Bot('cur');
+      const stamp = Date.now();
+      const reg = await b.post<{ tenant: { currency: string; timezone: string } }>('/onboarding/register', {
+        businessName: `Currency Biz ${stamp}`, ownerName: 'Cur', email: `cur+${stamp}@flowchestra.test`, password: 'currency12',
+        currency: 'USD', timezone: 'America/New_York',
+      });
+      assertStatus(reg, 200, 'register with currency');
+      assertEq(reg.body.tenant.currency, 'USD', 'currency stored');
+      assertEq(reg.body.tenant.timezone, 'America/New_York', 'timezone stored');
+    }),
+    S('Onboarding', 'AI onboarding understands an Albanian description', async () => {
+      const b = new Bot('sq');
+      const stamp = Date.now();
+      const reg = await b.post<{ access: string }>('/onboarding/register', {
+        businessName: `Qendra ${stamp}`, ownerName: 'Drini', email: `drini+${stamp}@flowchestra.test`, password: 'fjalekalim1',
+      });
+      b.access = reg.body.access;
+      const plan = await b.post<{ spaces: unknown[]; source: string }>('/onboarding/plan', {
+        description: 'Jemi një qendër kulturore me një sallë kryesore për 300 persona dhe dy salla të vogla për 50 secila.',
+      });
+      assertStatus(plan, 200, 'albanian onboarding plan');
+      assert(plan.body.spaces.length >= 1, 'spaces extracted from Albanian text');
+    }),
+
+    /* ---------------- AI copilot (trained behaviour) ---------------- */
+    S('AI', 'copilot replies to an Albanian question (multilingual)', async () => {
+      const r = await owner.post<{ answer: string }>('/copilot/ask', { question: 'A mund të presim 220 persona të premten?' });
+      assertStatus(r, 200, 'albanian copilot');
+      assert(r.body.answer.trim().length > 0, 'non-empty answer to Albanian question');
+    }),
+    S('AI', 'copilot replies to an Italian question (multilingual)', async () => {
+      const r = await owner.post<{ answer: string }>('/copilot/ask', { question: 'Quante sedie sono disponibili adesso?' });
+      assertStatus(r, 200, 'italian copilot');
+      assert(r.body.answer.trim().length > 0, 'non-empty answer to Italian question');
+    }),
+    S('AI', 'copilot reasons about an indoor alternative (rain scenario)', async () => {
+      const r = await owner.post<{ answer: string; facts: unknown[] }>('/copilot/ask', {
+        question: 'It is raining and 20 guests were going to be on the terrace. Which indoor space should I seat them in?',
+      });
+      assertStatus(r, 200, 'rain reasoning');
+      assert(r.body.answer.trim().length > 0, 'gives an advisory answer');
+    }),
+    S('AI', 'copilot follow-up uses the conversation history', async () => {
+      const r = await owner.post<{ answer: string }>('/copilot/ask', {
+        question: 'and what about 300?',
+        history: [
+          { role: 'user', content: 'Can we host 200 people?' },
+          { role: 'assistant', content: 'Yes, Blue Hall fits 200 (capacity 220).' },
+        ],
+      });
+      assertStatus(r, 200, 'contextual follow-up');
+      assert(/300|220|blue|no|larg|split|hall/i.test(r.body.answer), 'answer reflects the 300-capacity context');
     }),
 
     /* ---------------- Realtime ---------------- */

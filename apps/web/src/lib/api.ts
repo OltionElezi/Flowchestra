@@ -3,7 +3,16 @@
  * localStorage, attaches the bearer header, and transparently refreshes once on 401.
  * The active access token encodes the tenant — switching workspaces just swaps it.
  */
-const BASE = import.meta.env.VITE_API_URL ?? 'http://localhost:4000';
+// Prefer an explicit VITE_API_URL; otherwise derive the API base from the host that
+// served the page. This makes the SAME build work on localhost, the LAN IP, a phone
+// over WiFi/hotspot, or the Electron shell — and survive the dev machine's IP changing
+// (no .env edits). The API runs on :4000 on whatever host the page came from.
+const envApi = (import.meta.env.VITE_API_URL as string | undefined)?.trim();
+const derivedApi =
+  typeof window !== 'undefined' && window.location?.hostname
+    ? `${window.location.protocol}//${window.location.hostname}:4000`
+    : 'http://localhost:4000';
+const BASE = envApi && envApi.length > 0 ? envApi : derivedApi;
 const REFRESH_KEY = 'fc_refresh';
 
 let accessToken: string | null = null;
@@ -26,7 +35,10 @@ export class ApiError extends Error {
 
 async function raw(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
-  headers.set('Content-Type', 'application/json');
+  // Only declare a JSON body when one is actually sent. Setting this header on a
+  // bodyless POST (e.g. /tenants/:id/switch) makes Fastify reject it with
+  // "Body cannot be empty when content-type is set to 'application/json'".
+  if (init.body != null) headers.set('Content-Type', 'application/json');
   if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
   return fetch(`${BASE}${path}`, { ...init, headers });
 }

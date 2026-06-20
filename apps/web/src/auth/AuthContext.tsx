@@ -7,7 +7,7 @@ import React, { createContext, useContext, useEffect, useState, useCallback } fr
 import type { Role, TenantSummary } from '@flowchestra/shared';
 import { api, tokens } from '../lib/api';
 
-interface MeUser { id: string; email: string; name: string; avatarUrl: string | null }
+interface MeUser { id: string; email: string; name: string; avatarUrl: string | null; isPlatformAdmin?: boolean }
 interface ActiveTenant { id: string; name: string; slug: string; currency: string; timezone: string }
 
 interface AuthState {
@@ -15,10 +15,17 @@ interface AuthState {
   tenants: TenantSummary[];
   activeTenant: ActiveTenant | null;
   role: Role | null;
+  isPlatformAdmin: boolean;
   ready: boolean;
   login: (email: string, password: string) => Promise<void>;
+  registerVenue: (input: RegisterVenueInput) => Promise<void>;
   selectTenant: (id: string) => Promise<void>;
   logout: () => Promise<void>;
+}
+
+export interface RegisterVenueInput {
+  businessName: string; ownerName: string; email: string; password: string;
+  venueType?: string; currency?: string; timezone?: string;
 }
 
 const Ctx = createContext<AuthState | null>(null);
@@ -86,6 +93,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (pick) await selectTenant(pick.id);
   }, [loadMe, selectTenant]);
 
+  // Self-serve: create a brand-new isolated workspace and sign straight into it. The
+  // register response already returns a tenant-scoped access token (role owner).
+  const registerVenue = useCallback(async (input: RegisterVenueInput) => {
+    const res = await api<{ user: MeUser; tenant: ActiveTenant; role: Role; access: string; refresh: string }>(
+      '/onboarding/register',
+      { method: 'POST', body: JSON.stringify(input) },
+    );
+    tokens.setAccess(res.access);
+    tokens.setRefresh(res.refresh);
+    setUser(res.user);
+    setActiveTenant(res.tenant);
+    setRole(res.role);
+    localStorage.setItem('fc_last_tenant', res.tenant.id);
+    const me = await loadMe(); // populate the workspace switcher
+    setTenants(me.tenants);
+  }, [loadMe]);
+
   const logout = useCallback(async () => {
     try { await api('/auth/logout', { method: 'POST', body: JSON.stringify({ refresh: tokens.refresh }) }); }
     catch { /* ignore */ }
@@ -95,7 +119,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <Ctx.Provider value={{ user, tenants, activeTenant, role, ready, login, selectTenant, logout }}>
+    <Ctx.Provider value={{ user, tenants, activeTenant, role, isPlatformAdmin: !!user?.isPlatformAdmin, ready, login, registerVenue, selectTenant, logout }}>
       {children}
     </Ctx.Provider>
   );

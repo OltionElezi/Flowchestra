@@ -20,6 +20,21 @@ export const pool = new pg.Pool({
 /** Drizzle bound to the pool — for global, non-RLS tables (tenant, user) only. */
 export const db = drizzle(pool, { schema });
 
+/**
+ * Elevated pool for the PLATFORM SUPERADMIN back-office only. Connects as the
+ * migrate/superuser role (DATABASE_MIGRATE_URL) which bypasses RLS, so cross-tenant
+ * aggregates (member/event counts per tenant, the global user list) are possible.
+ * Falls back to the app role if no migrate URL is set — then cross-tenant counts are
+ * RLS-limited, but global tenant/user tables still read fine. NEVER use this for
+ * tenant-scoped request handling; it is reachable only behind `requirePlatformAdmin`.
+ */
+export const adminPool = new pg.Pool({
+  connectionString: env.DATABASE_MIGRATE_URL ?? env.DATABASE_URL,
+  max: 4,
+  idleTimeoutMillis: 30_000,
+});
+export const adminDb = drizzle(adminPool, { schema });
+
 export type Db = NodePgDatabase<typeof schema>;
 
 export interface TenantContext {

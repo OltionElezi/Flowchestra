@@ -75,6 +75,13 @@ export const authPlugin = fp(async (app: FastifyInstance) => {
     }
     done();
   });
+
+  // Platform superadmin — independent of any tenant. Gates the /admin back-office.
+  app.decorate('requirePlatformAdmin', (req: FastifyRequest, _reply: FastifyReply, done: (e?: Error) => void) => {
+    if (!req.auth) return done(new HttpError(401, 'Authentication required'));
+    if (!req.auth.platform_admin) return done(new HttpError(403, 'Platform admin only'));
+    done();
+  });
 });
 
 declare module 'fastify' {
@@ -83,5 +90,6 @@ declare module 'fastify' {
     requireTenant: (req: FastifyRequest, reply: FastifyReply, done: (e?: Error) => void) => void;
     requireRole: (...roles: Role[]) => (req: FastifyRequest, reply: FastifyReply, done: (e?: Error) => void) => void;
     requireWrite: (req: FastifyRequest, reply: FastifyReply, done: (e?: Error) => void) => void;
+    requirePlatformAdmin: (req: FastifyRequest, reply: FastifyReply, done: (e?: Error) => void) => void;
   }
 }

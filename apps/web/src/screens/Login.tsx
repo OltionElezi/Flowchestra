@@ -3,7 +3,7 @@ import { useAuth } from '../auth/AuthContext';
 import { Button, Field, Card } from '../components/ui';
 import { ApiError } from '../lib/api';
 
-export function Login() {
+export function Login({ onRegister, onHome }: { onRegister?: () => void; onHome?: () => void } = {}) {
   const { login } = useAuth();
   const [email, setEmail] = useState('demo@flowchestra.dev');
   const [password, setPassword] = useState('flowchestra');
@@ -52,9 +52,15 @@ export function Login() {
           <Button type="submit" full disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</Button>
         </form>
 
-        <div style={{ marginTop: 18, fontSize: 'var(--text-xs)', color: 'var(--text-faint)', fontFamily: 'var(--font-mono)' }}>
+        {onRegister && (
+          <div style={{ marginTop: 16, fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
+            New here? <button type="button" onClick={onRegister} style={{ background: 'none', border: 'none', color: 'var(--brand)', cursor: 'pointer', fontWeight: 600, padding: 0 }}>Register your venue</button>
+          </div>
+        )}
+        <div style={{ marginTop: 14, fontSize: 'var(--text-xs)', color: 'var(--text-faint)', fontFamily: 'var(--font-mono)' }}>
           Demo · demo@flowchestra.dev / flowchestra
         </div>
+        {onHome && <button type="button" onClick={onHome} style={{ marginTop: 12, background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', fontSize: 'var(--text-sm)', padding: 0 }}>‹ Back to home</button>}
       </Card>
     </div>
   );

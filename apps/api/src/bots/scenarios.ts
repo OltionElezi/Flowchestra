@@ -279,6 +279,17 @@ export function buildScenarios(bots: Bots): Scenario[] {
       assertEq((await b.patch<{ status: string }>(`/quotes/${q.id}`, { status: 'sent' })).body.status, 'sent', 'offer sent');
       assertEq((await b.patch<{ status: string }>(`/quotes/${q.id}`, { status: 'accepted' })).body.status, 'accepted', 'invoice accepted');
     }),
+    S('Clients', 'quote PDF + work-order PDF generate', async () => {
+      const b = new Bot('pdf'); await b.registerBuilding(`Pdf ${uniq()}`, email(), PASS);
+      const { room } = await provisionBuilding(b);
+      const ev = await b.post<{ id: string }>('/events', { name: 'Gala', attendees: 40, spaceId: room.id, startsAt: '2026-10-15T09:00:00.000Z', endsAt: '2026-10-15T17:00:00.000Z' });
+      await b.post(`/events/${ev.body.id}/quote`);
+      const q = (await b.get<{ id: string }[]>('/quotes')).body[0];
+      const pdf = await b.get<string>(`/quotes/${q.id}/pdf`);
+      assertStatus(pdf, 200, 'quote pdf'); assert(typeof pdf.body === 'string' && pdf.body.startsWith('%PDF'), 'quote pdf is a PDF');
+      const wo = await b.get<string>(`/events/${ev.body.id}/workorder.pdf`);
+      assertStatus(wo, 200, 'workorder pdf'); assert(typeof wo.body === 'string' && wo.body.startsWith('%PDF'), 'work order is a PDF');
+    }),
 
     /* ---------------- Realtime ---------------- */
     S('Realtime', 'tenant room receives event.changed on transition', async () => {

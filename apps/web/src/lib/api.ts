@@ -66,3 +66,15 @@ export async function api<T = unknown>(path: string, init: RequestInit = {}): Pr
 }
 
 export const apiBase = BASE;
+
+/** Fetch a binary file (e.g. a PDF) with auth and trigger a browser download. */
+export async function downloadFile(path: string, filename: string): Promise<void> {
+  let res = await raw(path);
+  if (res.status === 401 && (await tryRefresh())) res = await raw(path);
+  if (!res.ok) throw new ApiError(res.status, res.statusText);
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename; document.body.appendChild(a); a.click();
+  a.remove(); URL.revokeObjectURL(url);
+}

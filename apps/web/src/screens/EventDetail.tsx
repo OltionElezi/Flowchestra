@@ -6,7 +6,7 @@
  */
 import { useEffect, useState } from 'react';
 import { useApi } from '../lib/useApi';
-import { api, ApiError } from '../lib/api';
+import { api, ApiError, downloadFile } from '../lib/api';
 import { useAuth } from '../auth/AuthContext';
 import { Card, Button, MiniButton, Select, StatusPill, Badge, eventStatusToOperational } from '../components/ui';
 import type { EventStatus } from '@flowchestra/shared';
@@ -223,9 +223,10 @@ export function EventDetail({ id, onBack }: { id: string; onBack: () => void }) 
 
       {/* Task plan */}
       <Card style={{ padding: 18 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
           <div style={head}>Operational plan</div>
-          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>{done}/{data.tasks.length} done</span>
+          <span style={{ marginLeft: 'auto', fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>{done}/{data.tasks.length} done</span>
+          <MiniButton onClick={() => downloadFile(`/events/${id}/workorder.pdf`, `${ev.name.replace(/\W+/g, '-')}-workorder.pdf`)} title="Download work order PDF">Work order PDF</MiniButton>
         </div>
         {data.tasks.length === 0 && <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginTop: 10 }}>No task plan yet.</div>}
         {PHASES.map(([phase, label]) => {

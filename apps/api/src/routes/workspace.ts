@@ -40,6 +40,7 @@ import { buildTaskPlan } from '../services/plan.js';
 import { detectConflicts } from '../services/conflicts.js';
 import { resolveHourlyRate } from '../services/pricing.js';
 import { sendEmail } from '../services/email.js';
+import { quotePdf, workOrderPdf } from '../services/pdf.js';
 
 export async function workspaceRoutes(app: FastifyInstance) {
   /* ---- Spaces (rooms) ---- */
@@ -850,6 +851,48 @@ export async function workspaceRoutes(app: FastifyInstance) {
       return { id: r.id, deleted: true };
     }),
   );
+
+  /* ---- PDF documents (proposal/invoice + crew work order) ---- */
+  app.get<{ Params: { id: string } }>('/quotes/:id/pdf', { onRequest: app.requireTenant }, async (req, reply) => {
+    const buf = await withTenant(req.ctx, async (tx) => {
+      const [q] = await tx.select().from(schema.quote).where(eq(schema.quote.id, req.params.id));
+      if (!q) throw new HttpError(404, 'Quote not found');
+      const lines = await tx.select().from(schema.quoteLine).where(eq(schema.quoteLine.quoteId, q.id));
+      const [ev] = await tx.select({ name: schema.event.name, clientId: schema.event.clientId }).from(schema.event).where(eq(schema.event.id, q.eventId));
+      let clientName: string | null = null;
+      if (ev?.clientId) { const [c] = await tx.select().from(schema.client).where(eq(schema.client.id, ev.clientId)); clientName = c?.name ?? null; }
+      const [t] = await tx.select({ name: schema.tenant.name }).from(schema.tenant).where(eq(schema.tenant.id, req.ctx.tenantId!));
+      return quotePdf({
+        venue: t?.name ?? 'Venue', currency: q.currency, kind: q.status === 'accepted' ? 'Invoice' : 'Proposal', status: q.status,
+        eventName: ev?.name ?? 'Event', clientName,
+        lines: lines.map((l) => ({ label: l.label, amount: Number(l.amount) })), total: Number(q.total),
+      });
+    });
+    return reply.type('application/pdf').header('Content-Disposition', 'inline; filename="flowchestra-quote.pdf"').send(buf);
+  });
+
+  app.get<{ Params: { id: string } }>('/events/:id/workorder.pdf', { onRequest: app.requireTenant }, async (req, reply) => {
+    const buf = await withTenant(req.ctx, async (tx) => {
+      const [ev] = await tx
+        .select({ name: schema.event.name, startsAt: schema.event.startsAt, spaceName: schema.space.name })
+        .from(schema.event).leftJoin(schema.space, eq(schema.event.spaceId, schema.space.id))
+        .where(eq(schema.event.id, req.params.id));
+      if (!ev) throw new HttpError(404, 'Event not found');
+      const tasks = await tx
+        .select({ title: schema.task.title, status: schema.task.status, assignee: schema.user.name })
+        .from(schema.task)
+        .leftJoin(schema.membership, eq(schema.task.assigneeMembershipId, schema.membership.id))
+        .leftJoin(schema.user, eq(schema.membership.userId, schema.user.id))
+        .where(eq(schema.task.eventId, req.params.id));
+      const [t] = await tx.select({ name: schema.tenant.name }).from(schema.tenant).where(eq(schema.tenant.id, req.ctx.tenantId!));
+      return workOrderPdf({
+        venue: t?.name ?? 'Venue', eventName: ev.name,
+        when: ev.startsAt ? new Date(ev.startsAt).toLocaleString('en-GB') : 'TBD', space: ev.spaceName,
+        tasks: tasks.map((x) => ({ title: x.title, status: x.status, assignee: x.assignee ?? 'Unassigned' })),
+      });
+    });
+    return reply.type('application/pdf').header('Content-Disposition', 'inline; filename="flowchestra-workorder.pdf"').send(buf);
+  });
 
   /* ---- Event scheduling: link a client + schedule the team email reminder ---- */
   app.patch<{ Params: { id: string } }>('/events/:id/schedule', { onRequest: [app.requireTenant, app.requireWrite] }, async (req) => {

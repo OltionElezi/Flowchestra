@@ -1,6 +1,6 @@
 /**
  * Settings & Team — workspace, team (RBAC admin) and spaces. The Team tab is a full
- * member-management panel for owners/admins: invite, change role, suspend/reactivate
+ * member-management panel for owners/admins: add, change role, suspend/reactivate
  * and remove members. Permission rules mirror the server (only an owner manages
  * owners/admins; the last active owner is protected). Mirrors ui_kits/backstage.
  */
@@ -9,20 +9,26 @@ import { useApi } from '../lib/useApi';
 import { api, ApiError } from '../lib/api';
 import { useAuth } from '../auth/AuthContext';
 import { Card, Badge, Avatar, StatusPill, Tabs, Field, Select, MiniButton, SectionTitle, Button } from '../components/ui';
-import { ASSIGNABLE_ROLES, ROLE_RANK, type Role, type OperationalStatus } from '@flowchestra/shared';
+import { ROLES, ROLE_RANK, CREW_TEAMS, type Role, type CrewTeam, type OperationalStatus } from '@flowchestra/shared';
 
-interface Member { id: string; userId: string; name: string; email: string; role: Role; status: string }
+interface Member { id: string; userId: string; name: string; email: string; role: Role; team: CrewTeam | null; status: string }
 interface Space { id: string; name: string; kind: string; capacity: number; color: string | null; floor: string | null; unitCode: string | null; tenantName: string | null }
 
 const ROLE_TONE: Record<Role, 'blue' | 'green' | 'orange' | 'neutral'> = {
   owner: 'blue', admin: 'blue', ops: 'green', crew: 'orange', viewer: 'neutral',
 };
+const TEAM_TONE: Record<CrewTeam, 'blue' | 'green' | 'orange' | 'neutral'> = {
+  av: 'blue', floor: 'green', foh: 'orange', coordination: 'neutral', cleaning: 'neutral',
+};
+const TEAM_LABEL: Record<CrewTeam, string> = {
+  av: 'AV', floor: 'Floor', foh: 'Front of house', coordination: 'Coordination', cleaning: 'Cleaning',
+};
 const ROLE_DESC: [Role, string][] = [
   ['admin', 'Full control: team, floors/rooms, inventory, billing, settings'],
   ['ops', 'Create, match, quote events; reserve assets; plan tasks'],
   ['crew', 'View assigned tasks, scan & move assets, read alerts'],
-  ['viewer', 'Read-only dashboards'],
 ];
+const INVITE_ROLES: Role[] = ['owner', 'admin', 'ops', 'crew'];
 const memberStatus = (s: string): OperationalStatus =>
   s === 'active' ? 'available' : s === 'invited' ? 'pending' : 'in_setup';
 
@@ -43,28 +49,33 @@ export function Settings() {
 
   // Mirror the server's `outranks`: admin (top role) manages admins and everyone below.
   const canManageRole = (target: Role) =>
-    canManage && (ROLE_RANK[role ?? 'viewer'] >= ROLE_RANK[target]);
-  const grantable: Role[] = ASSIGNABLE_ROLES;
+    canManage && (role === 'owner' || ROLE_RANK[target] < ROLE_RANK['admin']);
+  const grantable: Role[] = role === 'owner'
+    ? [...INVITE_ROLES]
+    : INVITE_ROLES.filter((r) => ROLE_RANK[r] < ROLE_RANK['admin']);
 
-  // Invite form state.
+  // Add-member form state.
   const [invEmail, setInvEmail] = useState('');
   const [invName, setInvName] = useState('');
-  const [invRole, setInvRole] = useState<Role>('viewer');
+  const [invPassword, setInvPassword] = useState('');
+  const [invRole, setInvRole] = useState<Role>('crew');
+  const [invTeam, setInvTeam] = useState<CrewTeam>('av');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
-  const flash = (kind: 'ok' | 'err', text: string) => { setMsg({ kind, text }); setTimeout(() => setMsg(null), 3500); };
+  const flash = (kind: 'ok' | 'err', text: string) => { setMsg({ kind, text }); setTimeout(() => setMsg(null), 5000); };
 
-  const invite = async () => {
-    if (!invEmail) return;
+  const addMember = async () => {
+    if (!invEmail || invPassword.length < 8) return;
     setBusy(true);
     try {
-      await api('/members', { method: 'POST', body: JSON.stringify({ email: invEmail, name: invName || undefined, role: invRole }) });
-      setInvEmail(''); setInvName(''); setInvRole('viewer');
-      flash('ok', 'Invitation sent');
+      await api('/members', { method: 'POST', body: JSON.stringify({ email: invEmail, name: invName || undefined, role: invRole, team: invRole === 'crew' ? invTeam : null, password: invPassword }) });
+      flash('ok', `Member added — they can log in with ${invEmail} and the password you set.`);
+      setInvEmail(''); setInvName(''); setInvPassword(''); setInvRole('crew');
+      setInvTeam('av');
       members.reload();
     } catch (e) {
-      flash('err', e instanceof ApiError ? e.message : 'Could not invite');
+      flash('err', e instanceof ApiError ? e.message : 'Could not add member');
     } finally { setBusy(false); }
   };
 
@@ -100,14 +111,27 @@ export function Settings() {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
             {canManage && (
               <Card style={{ padding: 18 }}>
-                <div style={head}>Invite a teammate</div>
+                <div style={head}>Add member</div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 12, marginTop: 12 }}>
                   <Field label="Email" type="email" value={invEmail} onChange={setInvEmail} placeholder="name@venue.com" />
                   <Field label="Name (optional)" value={invName} onChange={setInvName} placeholder="Full name" />
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 12, alignItems: 'end', marginTop: 12 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 12, marginTop: 12 }}>
+                  <Field label="Password" type="password" value={invPassword} onChange={setInvPassword} placeholder="At least 8 characters" />
                   <Select label="Role" value={invRole} onChange={(v) => setInvRole(v as Role)} options={grantable.map((r) => [r, r])} />
-                  <Button onClick={invite} disabled={busy || !invEmail}>{busy ? 'Inviting…' : 'Send invite'}</Button>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 12, marginTop: 12 }}>
+                  {invRole === 'crew' ? (
+                    <Select label="Crew team" value={invTeam} onChange={(v) => setInvTeam(v as CrewTeam)} options={CREW_TEAMS.map((t) => [t, TEAM_LABEL[t]])} />
+                  ) : (
+                    <div style={{ padding: '12px 14px', borderRadius: 'var(--radius-sm)', border: '1px dashed var(--border-subtle)', background: 'var(--surface-sunken)', color: 'var(--text-muted)', fontSize: 'var(--text-sm)', lineHeight: 1.45 }}>
+                      Choose <strong style={{ color: 'var(--text-strong)' }}>crew</strong> to assign a team like <strong style={{ color: 'var(--text-strong)' }}>AV</strong>, <strong style={{ color: 'var(--text-strong)' }}>Floor</strong>, <strong style={{ color: 'var(--text-strong)' }}>Front of house</strong>, <strong style={{ color: 'var(--text-strong)' }}>Coordination</strong>, or <strong style={{ color: 'var(--text-strong)' }}>Cleaning</strong>.
+                    </div>
+                  )}
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginTop: 12 }}>
+                  <span style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-faint)' }}>The member logs in with this email and password. Share it with them.</span>
+                  <Button onClick={addMember} disabled={busy || !invEmail || invPassword.length < 8}>{busy ? 'Adding…' : 'Add member'}</Button>
                 </div>
               </Card>
             )}
@@ -122,7 +146,7 @@ export function Settings() {
                 const manageable = canManageRole(m.role);
                 const isSelf = m.userId === user?.id;
                 return (
-                  <div key={m.id} data-testid={`member-${m.email}`} style={{ display: 'grid', gridTemplateColumns: '1fr 130px 110px auto', alignItems: 'center', gap: 12, padding: '12px 18px', borderTop: i ? '1px solid var(--border-subtle)' : 'none' }}>
+                  <div key={m.id} data-testid={`member-${m.email}`} style={{ display: 'grid', gridTemplateColumns: '1fr 130px 160px 110px auto', alignItems: 'center', gap: 12, padding: '12px 18px', borderTop: i ? '1px solid var(--border-subtle)' : 'none' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0 }}>
                       <Avatar name={m.name} size={34} />
                       <div style={{ minWidth: 0 }}>
@@ -133,6 +157,7 @@ export function Settings() {
                     {manageable && !isSelf
                       ? <Select value={m.role} onChange={(v) => changeRole(m, v as Role)} options={grantable.map((r) => [r, r])} compact />
                       : <Badge tone={ROLE_TONE[m.role]}>{m.role}</Badge>}
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>{m.team && <Badge tone={TEAM_TONE[m.team] ?? 'neutral'}>{TEAM_LABEL[m.team] ?? m.team}</Badge>}</div>
                     <StatusPill status={memberStatus(m.status)} />
                     <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
                       {manageable && !isSelf && (

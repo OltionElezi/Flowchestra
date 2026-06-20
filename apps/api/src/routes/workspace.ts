@@ -4,6 +4,7 @@
  * active tenant — handlers never filter by tenant_id themselves.
  */
 import type { FastifyInstance } from 'fastify';
+import bcrypt from 'bcryptjs';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
@@ -36,7 +37,10 @@ import { detectConflicts } from '../services/conflicts.js';
 import { resolveHourlyRate } from '../services/pricing.js';
 
 export async function workspaceRoutes(app: FastifyInstance) {
-  /* ---- Spaces (rooms) ---- */
+  const visibleTeam = (req: { auth?: { role: Role | null; team?: string | null } }) =>
+    req.auth?.role === 'crew' && req.auth.team ? req.auth.team : null;
+
+  /* ---- Spaces ---- */
   app.get('/spaces', { onRequest: app.requireTenant }, (req) =>
     withTenant(req.ctx, (tx) => tx.select().from(schema.space).orderBy(schema.space.name)),
   );
@@ -309,7 +313,12 @@ export async function workspaceRoutes(app: FastifyInstance) {
         .where(eq(schema.event.id, req.params.id));
       if (!ev) throw new HttpError(404, 'Event not found');
 
-      const tasks = await tx.select().from(schema.task).where(eq(schema.task.eventId, ev.id)).orderBy(asc(schema.task.createdAt));
+      const taskTeam = visibleTeam(req);
+      const tasks = await tx
+        .select()
+        .from(schema.task)
+        .where(taskTeam ? and(eq(schema.task.eventId, ev.id), eq(schema.task.team, taskTeam)) : eq(schema.task.eventId, ev.id))
+        .orderBy(asc(schema.task.createdAt));
       const [q] = await tx.select().from(schema.quote).where(eq(schema.quote.eventId, ev.id)).orderBy(desc(schema.quote.createdAt)).limit(1);
       const lines = q ? await tx.select().from(schema.quoteLine).where(eq(schema.quoteLine.quoteId, q.id)) : [];
       const reservations = await tx
@@ -549,7 +558,7 @@ export async function workspaceRoutes(app: FastifyInstance) {
       // Auto-generate the operational task plan.
       const plan = buildTaskPlan({ name: created.name, attendees: created.attendees, spaceName });
       await tx.insert(schema.task).values(
-        plan.map((p) => ({ tenantId: req.ctx.tenantId!, eventId: created.id, title: p.title, phase: p.phase, team: p.team })),
+        plan.map((p) => ({ tenantId: req.ctx.tenantId!, eventId: created.id, title: p.title, phase: p.phase, team: p.team, targetQty: p.qty ?? null })),
       );
       await audit(tx, {
         tenantId: req.ctx.tenantId!, actorId: req.ctx.userId, action: 'event.create',
@@ -674,29 +683,88 @@ export async function workspaceRoutes(app: FastifyInstance) {
 
   /* ---- Tasks (operations planner) ---- */
   app.get<{ Params: { id: string } }>('/events/:id/tasks', { onRequest: app.requireTenant }, (req) =>
-    withTenant(req.ctx, (tx) =>
-      tx
-        .select()
-        .from(schema.task)
-        .where(eq(schema.task.eventId, req.params.id))
-        .orderBy(asc(schema.task.createdAt)),
-    ),
+    withTenant(req.ctx, (tx) => {
+      const taskTeam = visibleTeam(req);
+      const q = tx.select().from(schema.task);
+      return (taskTeam
+        ? q.where(and(eq(schema.task.eventId, req.params.id), eq(schema.task.team, taskTeam)))
+        : q.where(eq(schema.task.eventId, req.params.id)))
+        .orderBy(asc(schema.task.createdAt));
+    }),
   );
 
+  // Tenant-wide task board (the crew floor view): every task with its event + space.
+  app.get('/tasks', { onRequest: app.requireTenant }, (req) =>
+    withTenant(req.ctx, (tx) => {
+      const taskTeam = visibleTeam(req);
+      const q = tx
+        .select({
+          id: schema.task.id,
+          title: schema.task.title,
+          phase: schema.task.phase,
+          team: schema.task.team,
+          done: schema.task.done,
+          targetQty: schema.task.targetQty,
+          doneQty: schema.task.doneQty,
+          eventId: schema.task.eventId,
+          eventName: schema.event.name,
+          eventStatus: schema.event.status,
+          startsAt: schema.event.startsAt,
+          spaceName: schema.space.name,
+          spaceColor: schema.space.color,
+        })
+        .from(schema.task)
+        .innerJoin(schema.event, eq(schema.task.eventId, schema.event.id))
+        .leftJoin(schema.space, eq(schema.event.spaceId, schema.space.id));
+      return (taskTeam ? q.where(eq(schema.task.team, taskTeam)) : q)
+        .orderBy(asc(schema.event.startsAt), asc(schema.task.createdAt));
+    }),
+  );
+
+  // Toggle a task done. Crew may complete their own floor work (not just write-roles).
   app.patch<{ Params: { id: string }; Body: { done: boolean } }>(
     '/tasks/:id',
-    { onRequest: [app.requireTenant, app.requireWrite] },
+    { onRequest: app.requireRole('owner', 'admin', 'ops', 'crew') },
     async (req) => {
       const { done } = z.object({ done: z.boolean() }).parse(req.body);
-      return withTenant(req.ctx, async (tx) => {
-        const [updated] = await tx
+      const updated = await withTenant(req.ctx, async (tx) => {
+        const [u] = await tx
           .update(schema.task)
           .set({ done, updatedAt: new Date() })
           .where(eq(schema.task.id, req.params.id))
           .returning();
-        if (!updated) throw new HttpError(404, 'Task not found');
-        return updated;
+        if (!u) throw new HttpError(404, 'Task not found');
+        return u;
       });
+      emitToTenant(req.ctx.tenantId!, REALTIME_EVENTS.taskChanged, updated);
+      return updated;
+    },
+  );
+
+  // Shared live counter for quantitative tasks: any crew member nudges doneQty by ±delta;
+  // the update is atomic (LEAST/GREATEST clamp) so simultaneous taps never lose a count,
+  // and the new value is broadcast to every crew screen in the tenant room in real time.
+  app.patch<{ Params: { id: string }; Body: { delta: number } }>(
+    '/tasks/:id/progress',
+    { onRequest: app.requireRole('owner', 'admin', 'ops', 'crew') },
+    async (req) => {
+      const { delta } = z.object({ delta: z.number().int() }).parse(req.body);
+      const clamped = sql`LEAST(COALESCE(${schema.task.targetQty}, 0), GREATEST(0, ${schema.task.doneQty} + ${delta}))`;
+      const updated = await withTenant(req.ctx, async (tx) => {
+        const [u] = await tx
+          .update(schema.task)
+          .set({
+            doneQty: clamped,
+            done: sql`CASE WHEN ${schema.task.targetQty} IS NOT NULL THEN (${clamped} >= ${schema.task.targetQty}) ELSE ${schema.task.done} END`,
+            updatedAt: new Date(),
+          })
+          .where(eq(schema.task.id, req.params.id))
+          .returning();
+        if (!u) throw new HttpError(404, 'Task not found');
+        return u;
+      });
+      emitToTenant(req.ctx.tenantId!, REALTIME_EVENTS.taskChanged, updated);
+      return updated;
     },
   );
 
@@ -715,6 +783,7 @@ export async function workspaceRoutes(app: FastifyInstance) {
           email: schema.user.email,
           avatarUrl: schema.user.avatarUrl,
           role: schema.membership.role,
+          team: schema.membership.team,
           status: schema.membership.status,
         })
         .from(schema.membership)
@@ -736,20 +805,22 @@ export async function workspaceRoutes(app: FastifyInstance) {
   const outranks = (actor: Role, target: Role) =>
     isTopRole(actor) ? true : ROLE_RANK[actor] > ROLE_RANK[target];
 
-  // Invite a user to the active workspace (creates the user if new; membership = invited).
+  // Add a user to the active workspace (creates the user if new; membership = active).
   app.post('/members', { onRequest: app.requireRole('owner', 'admin') }, async (req) => {
-    const { email, name, role } = inviteMemberSchema.parse(req.body);
+    const { email, name, role, team, password } = inviteMemberSchema.parse(req.body);
     const actor = actorRole(req);
     if (!outranks(actor, role)) {
       throw new HttpError(403, `Your role can't grant "${role}"`);
     }
-    // Find-or-create the user on the GLOBAL table (not RLS-scoped).
+    // Find-or-create the user on the GLOBAL table (not RLS-scoped). For a brand-new user
+    // the admin sets the login password here; an existing account keeps its own password.
     const lower = email.toLowerCase();
     let [u] = await db.select().from(schema.user).where(eq(schema.user.email, lower));
     if (!u) {
+      const passwordHash = password ? await bcrypt.hash(password, 10) : null;
       [u] = await db
         .insert(schema.user)
-        .values({ email: lower, name: name ?? lower.split('@')[0], passwordHash: null })
+        .values({ email: lower, name: name ?? lower.split('@')[0], passwordHash })
         .returning();
     }
     return withTenant(req.ctx, async (tx) => {
@@ -758,15 +829,16 @@ export async function workspaceRoutes(app: FastifyInstance) {
         .from(schema.membership)
         .where(and(eq(schema.membership.tenantId, req.ctx.tenantId!), eq(schema.membership.userId, u.id)));
       if (existing) throw new HttpError(409, 'Already a member of this workspace');
+      const memberTeam = role === 'crew' ? (team ?? 'av') : null;
       const [created] = await tx
         .insert(schema.membership)
-        .values({ tenantId: req.ctx.tenantId!, userId: u.id, role, status: 'invited' })
+        .values({ tenantId: req.ctx.tenantId!, userId: u.id, role, team: memberTeam, status: 'active' })
         .returning();
       await audit(tx, {
-        tenantId: req.ctx.tenantId!, actorId: req.ctx.userId, action: 'member.invite',
-        entity: 'membership', entityId: created.id, after: { email: lower, role },
+        tenantId: req.ctx.tenantId!, actorId: req.ctx.userId, action: 'member.add',
+        entity: 'membership', entityId: created.id, after: { email: lower, role, team: memberTeam },
       });
-      return { id: created.id, userId: u.id, name: u.name, email: u.email, role: created.role, status: created.status };
+      return { id: created.id, userId: u.id, name: u.name, email: u.email, role: created.role, team: created.team, status: created.status };
     });
   });
 
@@ -782,6 +854,10 @@ export async function workspaceRoutes(app: FastifyInstance) {
         if (!target) throw new HttpError(404, 'Member not found');
         if (!outranks(actor, target.role)) throw new HttpError(403, `Your role can't manage a "${target.role}"`);
         if (body.role && !outranks(actor, body.role)) throw new HttpError(403, `Your role can't grant "${body.role}"`);
+        const nextRole = body.role ?? target.role;
+        let nextTeam = (body.team !== undefined ? body.team : (target.team as string | null)) ?? null;
+        if (nextRole === 'crew') nextTeam = nextTeam ?? 'av';
+        if (nextRole !== 'crew') nextTeam = null;
 
         // Protect the last active admin from being demoted or suspended.
         const demotingAdmin = isTopRole(target.role) && body.role && !isTopRole(body.role);
@@ -795,13 +871,13 @@ export async function workspaceRoutes(app: FastifyInstance) {
         }
         const [updated] = await tx
           .update(schema.membership)
-          .set({ ...(body.role ? { role: body.role } : {}), ...(body.status ? { status: body.status } : {}), updatedAt: new Date() })
+          .set({ ...(body.role ? { role: body.role } : {}), ...(body.status ? { status: body.status } : {}), ...(body.team !== undefined || body.role ? { team: nextTeam } : {}), updatedAt: new Date() })
           .where(eq(schema.membership.id, req.params.id))
           .returning();
         await audit(tx, {
           tenantId: req.ctx.tenantId!, actorId: req.ctx.userId, action: 'member.update',
           entity: 'membership', entityId: updated.id,
-          before: { role: target.role, status: target.status }, after: { role: updated.role, status: updated.status },
+          before: { role: target.role, status: target.status, team: target.team }, after: { role: updated.role, status: updated.status, team: updated.team },
         });
         return updated;
       });

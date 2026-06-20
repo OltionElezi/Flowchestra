@@ -5,7 +5,7 @@
  */
 import type { FastifyInstance } from 'fastify';
 import { and, eq } from 'drizzle-orm';
-import type { TenantSummary } from '@flowchestra/shared';
+import type { CrewTeam, TenantSummary } from '@flowchestra/shared';
 import { db, schema, withTenant } from '../db/client.js';
 import { signAccessToken } from '../auth/tokens.js';
 import { HttpError } from '../plugins/auth.js';
@@ -27,6 +27,7 @@ export async function meRoutes(app: FastifyInstance) {
           plan: schema.tenant.plan,
           accent: schema.tenant.branding,
           role: schema.membership.role,
+          team: schema.membership.team,
         })
         .from(schema.membership)
         .innerJoin(schema.tenant, eq(schema.membership.tenantId, schema.tenant.id))
@@ -39,6 +40,7 @@ export async function meRoutes(app: FastifyInstance) {
       slug: r.slug,
       plan: r.plan,
       role: r.role,
+      team: (r.team as CrewTeam | null) ?? null,
       accent: (r.accent as { accent?: string } | null)?.accent ?? null,
     }));
 
@@ -70,12 +72,14 @@ export async function meRoutes(app: FastifyInstance) {
         email: auth.email,
         tenant_id: tenantId,
         role: m.role,
+        team: (m.team as CrewTeam | null) ?? null,
         platform_admin: auth.platform_admin ?? false,
       });
       return {
         access,
         tenant: { id: t.id, name: t.name, slug: t.slug, currency: t.currency, timezone: t.timezone },
         role: m.role,
+        team: (m.team as string | null) ?? null,
       };
     },
   );

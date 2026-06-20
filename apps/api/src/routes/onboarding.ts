@@ -52,6 +52,7 @@ export async function onboardingRoutes(app: FastifyInstance) {
       await tx.insert(schema.warehouse).values({ tenantId: tenant.id, name: 'Main store' });
     });
 
+<<<<<<< Updated upstream
     const access = signAccessToken({ sub: user.id, email, tenant_id: tenant.id, role: 'admin', platform_admin: false });
     const refresh = await issueRefreshToken(user.id);
     return {

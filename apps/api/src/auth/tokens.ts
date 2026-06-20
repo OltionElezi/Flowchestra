@@ -10,7 +10,7 @@ import { env } from '../env.js';
 import { redis, sessionKey } from '../redis.js';
 
 export function signAccessToken(claims: AccessClaims): string {
-  return jwt.sign(claims, env.JWT_ACCESS_SECRET, { expiresIn: env.ACCESS_TOKEN_TTL });
+  return jwt.sign({ ...claims, team: claims.team ?? null }, env.JWT_ACCESS_SECRET, { expiresIn: env.ACCESS_TOKEN_TTL });
 }
 
 export function verifyAccessToken(token: string): AccessClaims {

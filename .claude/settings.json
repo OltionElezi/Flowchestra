@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm --version)",
+      "Bash(docker --version)",
+      "PowerShell($d = Get-Command docker -ErrorAction SilentlyContinue; if \\($d\\) { \"docker: $\\($d.Source\\)\"; docker --version } else { \"docker: NOT FOUND\" })",
+      "Bash(npm install *)",
+      "PowerShell(winget install --id Memurai.MemuraiDeveloper -e --accept-source-agreements --accept-package-agreements --silent 2>&1)",
+      "PowerShell($hba = 'C:\\\\Program Files\\\\PostgreSQL\\\\17\\\\data\\\\pg_hba.conf'; if\\(Test-Path $hba\\){ Get-Content $hba | Where-Object { $_ -match '^\\(host|local\\)' -and $_ -notmatch '^#' } } else { \"pg_hba not found at default path\" })",
+      "Bash(./redis-server.exe --port 6379)",
+      "PowerShell(Start-Sleep -Seconds 2; $r = Test-NetConnection -ComputerName localhost -Port 6379 -WarningAction SilentlyContinue; \"Redis 6379 listening: $\\($r.TcpTestSucceeded\\)\"; & \"C:\\\\Users\\\\User\\\\Desktop\\\\Flowchestra\\\\.localredis\\\\redis-cli.exe\" ping 2>&1)",
+      "Bash(xargs -n1 basename)",
+      "Bash(node -e \"const b=require\\('bcryptjs'\\); console.log\\(b.hashSync\\('crew1pass',10\\)\\)\")",
+      "Bash(node -e \"const b=require\\('bcryptjs'\\); console.log\\(b.hashSync\\('12345678',10\\)\\)\")"
+    ]
+  }
+}

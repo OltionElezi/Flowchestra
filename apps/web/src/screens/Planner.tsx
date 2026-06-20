@@ -14,6 +14,9 @@ interface Ev { id: string; name: string; status: EventStatus; attendees: number;
 interface Task { id: string; title: string; phase: string; team: string | null; done: boolean }
 
 const PHASES: [string, string][] = [['t7', 'T–7 days'], ['t2', 'T–2 days'], ['event_day', 'Event day'], ['post', 'Post-event']];
+const TEAM_LABEL: Record<string, string> = {
+  av: 'AV', floor: 'Floor', foh: 'Front of house', coordination: 'Coordination', cleaning: 'Cleaning',
+};
 
 export function Planner() {
   const { role } = useAuth();
@@ -101,7 +104,7 @@ export function Planner() {
                       background: t.done ? 'var(--status-available)' : 'transparent', color: '#fff', fontSize: 12, fontWeight: 700,
                     }}>{t.done ? '✓' : ''}</span>
                     <span style={{ flex: 1, fontSize: 'var(--text-md)', color: t.done ? 'var(--text-muted)' : 'var(--text-strong)', textDecoration: t.done ? 'line-through' : 'none' }}>{t.title}</span>
-                    {t.team && <Badge tone="neutral">{t.team}</Badge>}
+                    {t.team && <Badge tone="neutral">{TEAM_LABEL[t.team] ?? t.team}</Badge>}
                   </div>
                 ))}
               </Card>

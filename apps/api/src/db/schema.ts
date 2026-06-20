@@ -79,6 +79,7 @@ export const membership = pgTable(
     tenantId: uuid('tenant_id').notNull().references(() => tenant.id, { onDelete: 'cascade' }),
     userId: uuid('user_id').notNull().references(() => user.id, { onDelete: 'cascade' }),
     role: roleEnum('role').notNull().default('viewer'),
+    team: text('team'),
     status: membershipStatusEnum('status').notNull().default('active'),
     createdAt: ts(),
     updatedAt: tsU(),
@@ -303,6 +304,10 @@ export const task = pgTable(
     assigneeMembershipId: uuid('assignee_membership_id').references(() => membership.id, { onDelete: 'set null' }),
     team: text('team'),
     done: boolean('done').notNull().default(false),
+    // Quantitative tasks (e.g. "Relocate 200 chairs"): targetQty is the goal, doneQty the
+    // live shared progress crew adjust with +/- (synced over the tenant socket room).
+    targetQty: integer('target_qty'),
+    doneQty: integer('done_qty').notNull().default(0),
     dueAt: timestamp('due_at', { withTimezone: true }),
     createdAt: ts(),
     updatedAt: tsU(),

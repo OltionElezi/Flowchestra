@@ -4,7 +4,7 @@
  * tenant-scoped one (the basis for RLS + the themed workspace).
  */
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
-import type { Role, TenantSummary } from '@flowchestra/shared';
+import type { Role, CrewTeam, TenantSummary } from '@flowchestra/shared';
 import { api, tokens } from '../lib/api';
 
 interface MeUser { id: string; email: string; name: string; avatarUrl: string | null; isPlatformAdmin?: boolean }
@@ -15,6 +15,7 @@ interface AuthState {
   tenants: TenantSummary[];
   activeTenant: ActiveTenant | null;
   role: Role | null;
+  team: CrewTeam | null;
   isPlatformAdmin: boolean;
   ready: boolean;
   login: (email: string, password: string) => Promise<void>;
@@ -40,6 +41,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [tenants, setTenants] = useState<TenantSummary[]>([]);
   const [activeTenant, setActiveTenant] = useState<ActiveTenant | null>(null);
   const [role, setRole] = useState<Role | null>(null);
+  const [team, setTeam] = useState<CrewTeam | null>(null);
   const [ready, setReady] = useState(false);
 
   const loadMe = useCallback(async () => {
@@ -57,6 +59,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     tokens.setAccess(res.access);
     setActiveTenant(res.tenant);
     setRole(res.role);
+    setTeam((res as { team?: CrewTeam | null }).team ?? null);
     localStorage.setItem('fc_last_tenant', id);
   }, []);
 
@@ -87,6 +90,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     tokens.setAccess(res.access);
     tokens.setRefresh(res.refresh);
     setUser(res.user);
+    setTeam(null);
     const me = await loadMe();
     const last = localStorage.getItem('fc_last_tenant');
     const pick = me.tenants.find((t) => t.id === last) ?? me.tenants[0];
@@ -105,6 +109,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(res.user);
     setActiveTenant(res.tenant);
     setRole(res.role);
+    setTeam((res as { team?: CrewTeam | null }).team ?? null);
     localStorage.setItem('fc_last_tenant', res.tenant.id);
     const me = await loadMe(); // populate the workspace switcher
     setTenants(me.tenants);
@@ -115,11 +120,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     catch { /* ignore */ }
     tokens.setAccess(null);
     tokens.setRefresh(null);
-    setUser(null); setTenants([]); setActiveTenant(null); setRole(null);
+    setUser(null); setTenants([]); setActiveTenant(null); setRole(null); setTeam(null);
   }, []);
 
   return (
-    <Ctx.Provider value={{ user, tenants, activeTenant, role, isPlatformAdmin: !!user?.isPlatformAdmin, ready, login, registerVenue, selectTenant, logout }}>
+    <Ctx.Provider value={{ user, tenants, activeTenant, role, team, isPlatformAdmin: !!user?.isPlatformAdmin, ready, login, registerVenue, selectTenant, logout }}>
       {children}
     </Ctx.Provider>
   );

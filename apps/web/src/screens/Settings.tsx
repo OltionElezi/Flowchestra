@@ -37,6 +37,13 @@ const head: React.CSSProperties = {
   color: 'var(--text-muted)', fontWeight: 600,
 };
 const ACCENTS = ['#2d6fe0', '#f26a1b', '#1e9e57', '#f2b807'];
+// Menu items an admin can show/hide per user (on top of role defaults). Mission Control
+// is always visible. Keep ids in sync with Console NAV.
+const TOGGLEABLE_NAV: [string, string][] = [
+  ['copilot', 'Copilot'], ['intake', 'New Request'], ['calendar', 'Calendar'], ['building', 'Building'],
+  ['floors', 'Floors & Rooms'], ['inventory', 'Inventory'], ['clients', 'Clients'], ['planner', 'Operations'],
+  ['tasks', 'Task Tracking'], ['shifts', 'Shifts'], ['analytics', 'Analytics'], ['billing', 'Billing'], ['audit', 'Audit Log'],
+];
 
 export function Settings() {
   const { activeTenant, role, user } = useAuth();
@@ -65,8 +72,27 @@ export function Settings() {
 
   const flash = (kind: 'ok' | 'err', text: string) => { setMsg({ kind, text }); setTimeout(() => setMsg(null), 5000); };
 
+<<<<<<< HEAD
   const addMember = async () => {
     if (!invEmail || invPassword.length < 8) return;
+=======
+  // Per-user access editor (admin sets which menu items a member sees).
+  const [permId, setPermId] = useState('');
+  const [permDraft, setPermDraft] = useState<Record<string, boolean>>({});
+  const selectPermMember = (id: string) => {
+    setPermId(id);
+    const m = (members.data ?? []).find((x) => x.id === id);
+    setPermDraft(((m as unknown as { navOverrides?: Record<string, boolean> })?.navOverrides) ?? {});
+  };
+  const savePerms = async () => {
+    if (!permId) return;
+    try { await api(`/members/${permId}`, { method: 'PATCH', body: JSON.stringify({ navOverrides: permDraft }) }); flash('ok', 'Access saved'); members.reload(); }
+    catch (e) { flash('err', e instanceof ApiError ? e.message : 'Could not save access'); }
+  };
+
+  const invite = async () => {
+    if (!invEmail) return;
+>>>>>>> c5f1d20f13f53ee08bd74bf57dce85d960f1fbeb
     setBusy(true);
     try {
       await api('/members', { method: 'POST', body: JSON.stringify({ email: invEmail, name: invName || undefined, role: invRole, team: invRole === 'crew' ? invTeam : null, password: invPassword }) });
@@ -107,6 +133,7 @@ export function Settings() {
       )}
 
       {tab === 'team' && (
+        <>
         <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 1fr', gap: 22, alignItems: 'start' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
             {canManage && (
@@ -188,6 +215,34 @@ export function Settings() {
             </div>
           </Card>
         </div>
+
+        {/* Per-user access — admin toggles which menu items a member can see. */}
+        {canManage && (
+          <Card style={{ padding: 18 }}>
+            <div style={head}>Per-user access</div>
+            <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', margin: '4px 0 12px' }}>Show or hide individual menu items for a member, on top of their role. Mission Control is always visible.</div>
+            <div style={{ maxWidth: 360 }}>
+              <Select value={permId} onChange={selectPermMember} options={[['', 'Select a member…'], ...(members.data ?? []).map((m) => [m.id, `${m.name} · ${m.role}`] as [string, string])]} />
+            </div>
+            {permId && (
+              <>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))', gap: 8, marginTop: 14 }}>
+                  {TOGGLEABLE_NAV.map(([id, label]) => {
+                    const v = permDraft[id]; // true=show, false=hide, undefined=role default
+                    return (
+                      <label key={id} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 'var(--text-sm)', color: 'var(--text-body)' }}>
+                        <input type="checkbox" checked={v !== false} onChange={(e) => setPermDraft((d) => ({ ...d, [id]: e.target.checked }))} />
+                        {label}
+                      </label>
+                    );
+                  })}
+                </div>
+                <div style={{ marginTop: 14 }}><Button onClick={savePerms}>Save access</Button></div>
+              </>
+            )}
+          </Card>
+        )}
+        </>
       )}
 
       {tab === 'workspace' && (

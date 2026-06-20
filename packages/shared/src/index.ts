@@ -149,12 +149,67 @@ export const updateMemberSchema = z
   .object({
     role: z.enum(ROLES).optional(),
     status: z.enum(MEMBERSHIP_STATUS).optional(),
+<<<<<<< HEAD
     team: z.enum(CREW_TEAMS).nullable().optional(),
+=======
+    // Per-user menu/button visibility overrides on top of the role (admin-set).
+    navOverrides: z.record(z.boolean()).optional(),
+>>>>>>> c5f1d20f13f53ee08bd74bf57dce85d960f1fbeb
   })
-  .refine((b) => b.role !== undefined || b.status !== undefined, {
-    message: 'Provide role and/or status',
+  .refine((b) => b.role !== undefined || b.status !== undefined || b.navOverrides !== undefined, {
+    message: 'Provide role, status and/or navOverrides',
   });
 export type UpdateMemberInput = z.infer<typeof updateMemberSchema>;
+
+/* ------------------------------------------------------------------ */
+/* Shifts, task tracking, AI work-splitting (operations)               */
+/* ------------------------------------------------------------------ */
+export const TASK_STATUSES = ['todo', 'in_progress', 'blocked', 'done'] as const;
+export type TaskStatus = (typeof TASK_STATUSES)[number];
+
+export const shiftSchema = z.object({
+  membershipId: z.string().uuid(),
+  startsAt: z.string().datetime(),
+  endsAt: z.string().datetime(),
+  note: z.string().max(500).optional(),
+});
+
+export const taskUpdateSchema = z
+  .object({
+    done: z.boolean().optional(),
+    status: z.enum(TASK_STATUSES).optional(),
+    note: z.string().max(1000).nullable().optional(),
+    assigneeMembershipId: z.string().uuid().nullable().optional(),
+  })
+  .refine((b) => Object.keys(b).length > 0, { message: 'Provide a field to update' });
+
+/** Accept an AI work-split: assign named setup tasks to workers for an event. */
+export const splitApplySchema = z.object({
+  assignments: z
+    .array(z.object({
+      membershipId: z.string().uuid(),
+      title: z.string().min(1).max(200),
+      phase: z.enum(['t7', 't2', 'event_day', 'post']).default('event_day'),
+    }))
+    .min(1)
+    .max(50),
+});
+
+/* ------------------------------------------------------------------ */
+/* Clients + event scheduling (clientId, scheduled team reminder)      */
+/* ------------------------------------------------------------------ */
+export const clientSchema = z.object({
+  name: z.string().min(1).max(160),
+  contactName: z.string().max(160).optional(),
+  contactEmail: z.string().email().optional().or(z.literal('')),
+  phone: z.string().max(60).optional(),
+  notes: z.string().max(2000).optional(),
+});
+
+export const eventScheduleSchema = z.object({
+  clientId: z.string().uuid().nullable().optional(),
+  notifyAt: z.string().datetime().nullable().optional(),
+});
 
 /* ------------------------------------------------------------------ */
 /* Platform superadmin                                                 */

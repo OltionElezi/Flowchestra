@@ -38,6 +38,7 @@ export const quoteLineKindEnum = pgEnum('quote_line_kind', ['venue', 'equipment'
 export const resourceTypeEnum = pgEnum('resource_type', ['asset', 'space']);
 export const reservationStatusEnum = pgEnum('reservation_status', ['held', 'confirmed', 'released']);
 export const taskPhaseEnum = pgEnum('task_phase', ['t7', 't2', 'event_day', 'post']);
+export const taskStatusEnum = pgEnum('task_status', ['todo', 'in_progress', 'blocked', 'done']);
 export const conflictKindEnum = pgEnum('conflict_kind', ['venue', 'equipment', 'staff']);
 export const conflictStatusEnum = pgEnum('conflict_status', ['open', 'resolved']);
 
@@ -81,6 +82,9 @@ export const membership = pgTable(
     role: roleEnum('role').notNull().default('viewer'),
     team: text('team'),
     status: membershipStatusEnum('status').notNull().default('active'),
+    // Per-user nav/button visibility overrides on top of the role defaults, set by an
+    // admin in the permissions panel: { [navId]: true|false }. Empty = pure role rules.
+    navOverrides: jsonb('nav_overrides').$type<Record<string, boolean>>().default({}),
     createdAt: ts(),
     updatedAt: tsU(),
   },
@@ -88,6 +92,39 @@ export const membership = pgTable(
     uq: uniqueIndex('membership_tenant_user_uq').on(t.tenantId, t.userId),
     byUser: index('membership_user_idx').on(t.userId),
   }),
+);
+
+// Worker shifts — who is on duty when (8–16, 16–23, handover between them).
+export const shift = pgTable(
+  'shift',
+  {
+    id: id(),
+    tenantId: uuid('tenant_id').notNull().references(() => tenant.id, { onDelete: 'cascade' }),
+    membershipId: uuid('membership_id').notNull().references(() => membership.id, { onDelete: 'cascade' }),
+    startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
+    endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
+    note: text('note'),
+    createdAt: ts(),
+    updatedAt: tsU(),
+  },
+  (t) => ({ byTenant: index('shift_tenant_idx').on(t.tenantId), byMember: index('shift_member_idx').on(t.membershipId) }),
+);
+
+// A client/customer who books the venue (e.g. Vodafone) — stored for events/offers.
+export const client = pgTable(
+  'client',
+  {
+    id: id(),
+    tenantId: uuid('tenant_id').notNull().references(() => tenant.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    contactName: text('contact_name'),
+    contactEmail: text('contact_email'),
+    phone: text('phone'),
+    notes: text('notes'),
+    createdAt: ts(),
+    updatedAt: tsU(),
+  },
+  (t) => ({ byTenant: index('client_tenant_idx').on(t.tenantId) }),
 );
 
 /* ---- Floors, spaces (rooms) & assets ---- */
@@ -241,11 +278,15 @@ export const event = pgTable(
     name: text('name').notNull(),
     type: text('type'),
     spaceId: uuid('space_id').references(() => space.id, { onDelete: 'set null' }),
+    clientId: uuid('client_id').references(() => client.id, { onDelete: 'set null' }),
     startsAt: timestamp('starts_at', { withTimezone: true }),
     endsAt: timestamp('ends_at', { withTimezone: true }),
     attendees: integer('attendees').notNull().default(0),
     status: eventStatusEnum('status').notNull().default('inquiry'),
     readiness: numeric('readiness', { precision: 5, scale: 2 }).notNull().default('0'),
+    // Scheduled team reminder: email the management team at notifyAt (once).
+    notifyAt: timestamp('notify_at', { withTimezone: true }),
+    notifySent: boolean('notify_sent').notNull().default(false),
     createdAt: ts(),
     updatedAt: tsU(),
   },
@@ -308,6 +349,10 @@ export const task = pgTable(
     // live shared progress crew adjust with +/- (synced over the tenant socket room).
     targetQty: integer('target_qty'),
     doneQty: integer('done_qty').notNull().default(0),
+    // Richer tracking for shift handover: status + a handover note + who last touched it.
+    status: taskStatusEnum('status').notNull().default('todo'),
+    note: text('note'),
+    updatedByMembershipId: uuid('updated_by_membership_id').references(() => membership.id, { onDelete: 'set null' }),
     dueAt: timestamp('due_at', { withTimezone: true }),
     createdAt: ts(),
     updatedAt: tsU(),
@@ -358,7 +403,7 @@ export const auditLog = pgTable('audit_log', {
 
 /** Tables that carry tenant_id and therefore get an RLS policy. */
 export const TENANT_SCOPED_TABLES = [
-  'membership', 'floor', 'space', 'asset_type', 'asset', 'asset_location_log',
+  'membership', 'shift', 'client', 'floor', 'space', 'asset_type', 'asset', 'asset_location_log',
   'warehouse', 'stock',
   'event_request', 'event', 'quote', 'quote_line', 'reservation',
   'task', 'conflict', 'notification', 'audit_log',

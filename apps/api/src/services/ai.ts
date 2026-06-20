@@ -199,6 +199,59 @@ export async function planVenue(description: string): Promise<VenuePlan> {
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* AI work-splitting: divide an event's setup among on-shift workers    */
+/* ------------------------------------------------------------------ */
+export interface SplitInput {
+  eventName: string;
+  items: { name: string; qty: number }[]; // reserved assets to move/set up
+  workers: { membershipId: string; name: string }[];
+}
+export interface SplitAssignment { membershipId: string; name: string; title: string }
+export interface SplitPlan { assignments: SplitAssignment[]; source: 'rules' | 'llm' }
+
+/** Deterministic fallback: round-robin the items across workers. */
+function splitWorkRules(input: SplitInput): SplitPlan {
+  const assignments: SplitAssignment[] = [];
+  if (input.workers.length === 0) return { assignments, source: 'rules' };
+  input.items.forEach((item, i) => {
+    const w = input.workers[i % input.workers.length];
+    assignments.push({ membershipId: w.membershipId, name: w.name, title: `Set up ${item.qty} ${item.name}` });
+  });
+  return { assignments, source: 'rules' };
+}
+
+const SPLIT_SYSTEM =
+  'You are an operations manager dividing event setup work fairly among on-shift staff. ' +
+  'Given the event, the items to set up (with quantities) and the available workers, output ONLY ' +
+  'JSON: {assignments:[{membershipId, title}]}. Each title is a short imperative task like ' +
+  '"Set up 20 chairs". Split big quantities across workers when sensible; use only the given ' +
+  'membershipId values; keep the workload balanced.';
+
+/** Suggest a fair division of setup work (LLM when available, round-robin otherwise). */
+export async function splitWork(input: SplitInput): Promise<SplitPlan> {
+  const rules = splitWorkRules(input);
+  if (!llmEnabled() || input.workers.length === 0 || input.items.length === 0) return rules;
+  try {
+    const raw = await llmChat({
+      system: SPLIT_SYSTEM,
+      user: JSON.stringify({ event: input.eventName, items: input.items, workers: input.workers }),
+      json: true,
+      maxTokens: 500,
+    });
+    const p = parseJsonLoose<{ assignments?: { membershipId?: string; title?: string }[] }>(raw);
+    const valid = (p?.assignments ?? [])
+      .map((a) => {
+        const w = input.workers.find((x) => x.membershipId === a.membershipId);
+        return w && a.title ? { membershipId: w.membershipId, name: w.name, title: String(a.title).slice(0, 200) } : null;
+      })
+      .filter(Boolean) as SplitAssignment[];
+    return valid.length ? { assignments: valid, source: 'llm' } : rules;
+  } catch {
+    return rules;
+  }
+}
+
 export interface CopilotContext {
   inventory: AvailabilityRow[];
   spaces: { name: string; capacity: number; color?: string | null; kind?: string | null; floor?: string | null; features?: string[] | null }[];

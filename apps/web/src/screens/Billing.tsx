@@ -3,8 +3,9 @@
  * come from live counts. Mirrors ui_kits/backstage/BillingScreen.jsx.
  */
 import { useApi } from '../lib/useApi';
+import { api, downloadFile } from '../lib/api';
 import { useAuth } from '../auth/AuthContext';
-import { Card, Badge, StatusPill, SectionTitle } from '../components/ui';
+import { Card, Badge, StatusPill, SectionTitle, MiniButton } from '../components/ui';
 
 interface Quote { id: string; total: string; currency: string; status: string; createdAt: string; eventName: string | null }
 
@@ -20,9 +21,11 @@ export function Billing() {
   const spaces = useApi<unknown[]>('/spaces');
   const events = useApi<unknown[]>('/events');
 
+  const canManage = role === 'owner' || role === 'admin' || role === 'ops';
   const money = (n: number) =>
     new Intl.NumberFormat('en-GB', { style: 'currency', currency: activeTenant?.currency ?? 'EUR', maximumFractionDigits: 0 }).format(n);
   const fmtDate = (s: string) => new Date(s).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  const setStatus = (id: string, status: string) => api(`/quotes/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) }).then(quotes.reload).catch(() => {});
 
   const usage = [
     { label: 'Spaces', used: spaces.data?.length ?? 0, cap: '∞' },
@@ -77,21 +80,27 @@ export function Billing() {
 
       <Card>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '14px 18px', borderBottom: '1px solid var(--border-subtle)' }}>
-          <SectionTitle>Invoices</SectionTitle>
+          <SectionTitle>Offers & invoices</SectionTitle>
           <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>{quotes.data?.length ?? 0} total</span>
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 120px 110px 100px', gap: 12, padding: '11px 18px', background: 'var(--surface-sunken)', borderBottom: '1px solid var(--border-subtle)' }}>
-          {['Event', 'Date', 'Amount', 'Status'].map((h) => <span key={h} style={head}>{h}</span>)}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px 100px 100px 220px', gap: 12, padding: '11px 18px', background: 'var(--surface-sunken)', borderBottom: '1px solid var(--border-subtle)' }}>
+          {['Event', 'Date', 'Amount', 'Status', 'Actions'].map((h) => <span key={h} style={head}>{h}</span>)}
         </div>
         {quotes.loading && <div style={{ padding: 18, color: 'var(--text-muted)' }}>Loading…</div>}
         {(quotes.data ?? []).map((q, i) => (
-          <div key={q.id} style={{ display: 'grid', gridTemplateColumns: '1fr 120px 110px 100px', gap: 12, alignItems: 'center', padding: '13px 18px', borderTop: i ? '1px solid var(--border-subtle)' : 'none' }}>
+          <div key={q.id} style={{ display: 'grid', gridTemplateColumns: '1fr 110px 100px 100px 220px', gap: 12, alignItems: 'center', padding: '13px 18px', borderTop: i ? '1px solid var(--border-subtle)' : 'none' }}>
             <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-strong)', fontWeight: 600 }}>{q.eventName ?? 'Event'}</span>
             <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-body)' }}>{fmtDate(q.createdAt)}</span>
             <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', color: 'var(--text-strong)' }}>{money(Number(q.total))}</span>
             <StatusPill status={q.status === 'accepted' ? 'available' : q.status === 'sent' ? 'pending' : q.status === 'rejected' ? 'conflict' : 'reserved'} />
+            <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+              {canManage && (q.status === 'draft' || q.status === 'rejected') && <MiniButton onClick={() => setStatus(q.id, 'sent')} title="Send as offer">Send offer</MiniButton>}
+              {canManage && q.status === 'sent' && <MiniButton onClick={() => setStatus(q.id, 'accepted')} title="Mark accepted (invoice)">Accept</MiniButton>}
+              <MiniButton onClick={() => downloadFile(`/quotes/${q.id}/pdf`, `${(q.eventName ?? 'quote').replace(/\W+/g, '-')}.pdf`)} title="Download PDF">PDF</MiniButton>
+            </div>
           </div>
         ))}
+        {!quotes.loading && (quotes.data ?? []).length === 0 && <div style={{ padding: 20, color: 'var(--text-muted)', fontSize: 'var(--text-sm)' }}>No offers or invoices yet. Generate a proposal from an event.</div>}
       </Card>
     </div>
   );

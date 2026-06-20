@@ -4,20 +4,39 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useApi } from '../lib/useApi';
-import { Card } from '../components/ui';
+import { Card, Select } from '../components/ui';
 import { EventDetail } from './EventDetail';
 import type { EventStatus } from '@flowchestra/shared';
 
 interface Ev {
   id: string; name: string; status: EventStatus; startsAt: string | null;
-  spaceName: string | null; spaceColor: string | null; attendees: number;
+  spaceId: string | null; spaceName: string | null; spaceColor: string | null; attendees: number;
 }
+interface Floor { id: string; name: string; level: number }
+interface Space { id: string; name: string; floorId: string | null }
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 export function Calendar() {
   const { data, loading } = useApi<Ev[]>('/events');
-  const events = data ?? [];
+  const floors = useApi<Floor[]>('/floors');
+  const spaces = useApi<Space[]>('/spaces');
+  const allEvents = data ?? [];
   const [selected, setSelected] = useState<string | null>(null);
+
+  // Calendar scope: whole building, a single floor, or a single room.
+  const [scope, setScope] = useState('all'); // 'all' | `floor:<id>` | `space:<id>`
+  const spaceFloor = useMemo(() => new Map((spaces.data ?? []).map((s) => [s.id, s.floorId])), [spaces.data]);
+  const scopeOptions: [string, string][] = [
+    ['all', 'Whole building'],
+    ...(floors.data ?? []).slice().sort((a, b) => a.level - b.level).map((f) => [`floor:${f.id}`, `Floor · ${f.name}`] as [string, string]),
+    ...(spaces.data ?? []).map((s) => [`space:${s.id}`, `Room · ${s.name}`] as [string, string]),
+  ];
+  const events = allEvents.filter((e) => {
+    if (scope === 'all') return true;
+    if (scope.startsWith('space:')) return e.spaceId === scope.slice(6);
+    if (scope.startsWith('floor:')) return e.spaceId ? spaceFloor.get(e.spaceId) === scope.slice(6) : false;
+    return true;
+  });
 
   // Default to the month with the most events (the seed clusters around Oct 2026).
   const defaultMonth = useMemo(() => {
@@ -75,6 +94,9 @@ export function Calendar() {
         <button onClick={() => shift(-1)} style={navBtn}>‹</button>
         <button onClick={() => shift(1)} style={navBtn}>›</button>
         {loading && <span style={{ color: 'var(--text-muted)', fontSize: 'var(--text-sm)' }}>Loading…</span>}
+        <div style={{ marginLeft: 'auto', minWidth: 220 }}>
+          <Select value={scope} onChange={setScope} options={scopeOptions} compact />
+        </div>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 8 }}>

@@ -23,6 +23,10 @@ const schema = z.object({
   LLM_API_KEY: z.string().optional().default(''),
   LLM_BASE_URL: z.string().url().default('https://api.openai.com/v1'),
   LLM_MODEL: z.string().default('gpt-4o-mini'),
+  // Email (Resend by default). Empty key → emails are simulated (logged + stored as a
+  // notification) so the whole flow works without a provider. EMAIL_FROM is the sender.
+  RESEND_API_KEY: z.string().optional().default(''),
+  EMAIL_FROM: z.string().default('Flowchestra <onboarding@resend.dev>'),
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
 });
 

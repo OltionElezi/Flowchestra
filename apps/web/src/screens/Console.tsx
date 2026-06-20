@@ -17,6 +17,9 @@ import { Building } from './Building';
 import { Floors } from './Floors';
 import { Planner } from './Planner';
 import { MyTasks } from './MyTasks';
+import { TaskTracking } from './TaskTracking';
+import { Shifts } from './Shifts';
+import { Clients } from './Clients';
 import { Analytics } from './Analytics';
 import { Billing } from './Billing';
 import { Audit } from './Audit';
@@ -39,8 +42,11 @@ const NAV = [
   { id: 'building', label: 'Building', roles: STAFF },
   { id: 'floors', label: 'Floors & Rooms', roles: ['owner', 'admin'] as Role[] },
   { id: 'inventory', label: 'Inventory', roles: STAFF },
+  { id: 'clients', label: 'Clients', roles: ['owner', 'admin', 'ops'] as Role[] },
   { id: 'planner', label: 'Operations', roles: STAFF },
   { id: 'mytasks', label: 'My Tasks', roles: ALL },
+  { id: 'tasks', label: 'Task Tracking', roles: ALL },
+  { id: 'shifts', label: 'Shifts', roles: ALL },
   { id: 'analytics', label: 'Analytics', roles: ['owner', 'admin', 'ops', 'viewer'] as Role[] },
   { id: 'billing', label: 'Billing', roles: ['owner', 'admin'] as Role[] },
   { id: 'audit', label: 'Audit Log', roles: ['owner', 'admin'] as Role[] },
@@ -49,11 +55,17 @@ const NAV = [
 type ScreenId = (typeof NAV)[number]['id'];
 
 export function Console() {
-  const { user, tenants, activeTenant, role, selectTenant, logout } = useAuth();
+  const { user, tenants, activeTenant, role, navOverrides, selectTenant, logout } = useAuth();
   const [screen, setScreen] = useState<ScreenId>('dashboard');
   const r: Role = role ?? 'viewer';
-  // Filter the nav to this role's panel.
-  const nav = NAV.filter((n) => n.roles.includes(r));
+  // Filter the nav to this role's panel, then apply the admin-set per-user overrides
+  // (navOverrides[id] = true forces visible, false forces hidden). dashboard is always on.
+  const nav = NAV.filter((n) => {
+    const ov = navOverrides[n.id];
+    if (ov === false && n.id !== 'dashboard') return false;
+    if (ov === true) return true;
+    return n.roles.includes(r);
+  });
   // If the active screen isn't in this role's panel (e.g. after switching workspace to a
   // lower role), fall back to Mission Control.
   const activeScreen: ScreenId = nav.some((n) => n.id === screen) ? screen : ((nav[0]?.id ?? 'dashboard') as ScreenId);
@@ -165,8 +177,11 @@ export function Console() {
           {activeScreen === 'building' && <Building />}
           {activeScreen === 'floors' && <Floors />}
           {activeScreen === 'inventory' && <Inventory />}
+          {activeScreen === 'clients' && <Clients />}
           {activeScreen === 'planner' && <Planner />}
           {activeScreen === 'mytasks' && <MyTasks socket={socket} />}
+          {activeScreen === 'tasks' && <TaskTracking />}
+          {activeScreen === 'shifts' && <Shifts />}
           {activeScreen === 'analytics' && <Analytics />}
           {activeScreen === 'billing' && <Billing />}
           {activeScreen === 'audit' && <Audit />}

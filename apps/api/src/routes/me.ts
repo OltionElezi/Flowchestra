@@ -28,6 +28,7 @@ export async function meRoutes(app: FastifyInstance) {
           accent: schema.tenant.branding,
           role: schema.membership.role,
           team: schema.membership.team,
+          navOverrides: schema.membership.navOverrides,
         })
         .from(schema.membership)
         .innerJoin(schema.tenant, eq(schema.membership.tenantId, schema.tenant.id))
@@ -43,11 +44,14 @@ export async function meRoutes(app: FastifyInstance) {
       team: (r.team as CrewTeam | null) ?? null,
       accent: (r.accent as { accent?: string } | null)?.accent ?? null,
     }));
+    // Per-user menu overrides for the active workspace (drives nav visibility).
+    const navOverrides = (rows.find((r) => r.id === auth.tenant_id)?.navOverrides ?? {}) as Record<string, boolean>;
 
     return {
       user: { id: u.id, email: u.email, name: u.name, avatarUrl: u.avatarUrl, isPlatformAdmin: u.isPlatformAdmin },
       activeTenantId: auth.tenant_id,
       tenants,
+      navOverrides,
     };
   });
 

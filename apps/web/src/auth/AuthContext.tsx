@@ -17,6 +17,7 @@ interface AuthState {
   role: Role | null;
   team: CrewTeam | null;
   isPlatformAdmin: boolean;
+  navOverrides: Record<string, boolean>;
   ready: boolean;
   login: (email: string, password: string) => Promise<void>;
   registerVenue: (input: RegisterVenueInput) => Promise<void>;
@@ -41,13 +42,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [tenants, setTenants] = useState<TenantSummary[]>([]);
   const [activeTenant, setActiveTenant] = useState<ActiveTenant | null>(null);
   const [role, setRole] = useState<Role | null>(null);
+<<<<<<< HEAD
   const [team, setTeam] = useState<CrewTeam | null>(null);
+=======
+  const [navOverrides, setNavOverrides] = useState<Record<string, boolean>>({});
+>>>>>>> c5f1d20f13f53ee08bd74bf57dce85d960f1fbeb
   const [ready, setReady] = useState(false);
 
   const loadMe = useCallback(async () => {
-    const me = await api<{ user: MeUser; tenants: TenantSummary[]; activeTenantId: string | null }>('/me');
+    const me = await api<{ user: MeUser; tenants: TenantSummary[]; activeTenantId: string | null; navOverrides?: Record<string, boolean> }>('/me');
     setUser(me.user);
     setTenants(me.tenants);
+    setNavOverrides(me.navOverrides ?? {});
     return me;
   }, []);
 
@@ -61,7 +67,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setRole(res.role);
     setTeam((res as { team?: CrewTeam | null }).team ?? null);
     localStorage.setItem('fc_last_tenant', id);
-  }, []);
+    await loadMe(); // refresh per-tenant nav overrides for the newly active workspace
+  }, [loadMe]);
 
   // Restore session from a stored refresh token on first load.
   useEffect(() => {
@@ -124,7 +131,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
+<<<<<<< HEAD
     <Ctx.Provider value={{ user, tenants, activeTenant, role, team, isPlatformAdmin: !!user?.isPlatformAdmin, ready, login, registerVenue, selectTenant, logout }}>
+=======
+    <Ctx.Provider value={{ user, tenants, activeTenant, role, isPlatformAdmin: !!user?.isPlatformAdmin, navOverrides, ready, login, registerVenue, selectTenant, logout }}>
+>>>>>>> c5f1d20f13f53ee08bd74bf57dce85d960f1fbeb
       {children}
     </Ctx.Provider>
   );

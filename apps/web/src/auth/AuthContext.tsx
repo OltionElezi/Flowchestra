@@ -16,6 +16,7 @@ interface AuthState {
   activeTenant: ActiveTenant | null;
   role: Role | null;
   isPlatformAdmin: boolean;
+  navOverrides: Record<string, boolean>;
   ready: boolean;
   login: (email: string, password: string) => Promise<void>;
   registerVenue: (input: RegisterVenueInput) => Promise<void>;
@@ -40,12 +41,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [tenants, setTenants] = useState<TenantSummary[]>([]);
   const [activeTenant, setActiveTenant] = useState<ActiveTenant | null>(null);
   const [role, setRole] = useState<Role | null>(null);
+  const [navOverrides, setNavOverrides] = useState<Record<string, boolean>>({});
   const [ready, setReady] = useState(false);
 
   const loadMe = useCallback(async () => {
-    const me = await api<{ user: MeUser; tenants: TenantSummary[]; activeTenantId: string | null }>('/me');
+    const me = await api<{ user: MeUser; tenants: TenantSummary[]; activeTenantId: string | null; navOverrides?: Record<string, boolean> }>('/me');
     setUser(me.user);
     setTenants(me.tenants);
+    setNavOverrides(me.navOverrides ?? {});
     return me;
   }, []);
 
@@ -58,7 +61,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setActiveTenant(res.tenant);
     setRole(res.role);
     localStorage.setItem('fc_last_tenant', id);
-  }, []);
+    await loadMe(); // refresh per-tenant nav overrides for the newly active workspace
+  }, [loadMe]);
 
   // Restore session from a stored refresh token on first load.
   useEffect(() => {
@@ -119,7 +123,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <Ctx.Provider value={{ user, tenants, activeTenant, role, isPlatformAdmin: !!user?.isPlatformAdmin, ready, login, registerVenue, selectTenant, logout }}>
+    <Ctx.Provider value={{ user, tenants, activeTenant, role, isPlatformAdmin: !!user?.isPlatformAdmin, navOverrides, ready, login, registerVenue, selectTenant, logout }}>
       {children}
     </Ctx.Provider>
   );

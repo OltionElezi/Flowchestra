@@ -17,6 +17,7 @@ import { workspaceRoutes } from './routes/workspace.js';
 import { onboardingRoutes } from './routes/onboarding.js';
 import { attachSocket } from './socket.js';
 import { pool, adminPool } from './db/client.js';
+import { startNotifyScheduler } from './services/scheduler.js';
 import { redis } from './redis.js';
 
 async function build() {
@@ -103,6 +104,7 @@ async function main() {
   const app = await build();
   await app.listen({ port: env.API_PORT, host: '0.0.0.0' });
   attachSocket(app.server);
+  startNotifyScheduler(); // scheduled team email reminders
   app.log.info(`Flowchestra API + realtime on :${env.API_PORT}`);
 
   const shutdown = async () => {

@@ -17,6 +17,11 @@ import {
   stockSetSchema,
   floorSchema,
   roomSchema,
+  shiftSchema,
+  taskUpdateSchema,
+  splitApplySchema,
+  clientSchema,
+  eventScheduleSchema,
   canTransition,
   EVENT_TRANSITIONS,
   ROLE_RANK,
@@ -29,11 +34,12 @@ import { availabilityByType } from '../services/availability.js';
 import { audit } from '../services/audit.js';
 import { emitToTenant } from '../socket.js';
 import { HttpError } from '../plugins/auth.js';
-import { parseIntake, askCopilot } from '../services/ai.js';
+import { parseIntake, askCopilot, splitWork } from '../services/ai.js';
 import { matchSpaces } from '../services/matching.js';
 import { buildTaskPlan } from '../services/plan.js';
 import { detectConflicts } from '../services/conflicts.js';
 import { resolveHourlyRate } from '../services/pricing.js';
+import { sendEmail } from '../services/email.js';
 
 export async function workspaceRoutes(app: FastifyInstance) {
   /* ---- Spaces (rooms) ---- */
@@ -303,6 +309,7 @@ export async function workspaceRoutes(app: FastifyInstance) {
           status: schema.event.status, attendees: schema.event.attendees, readiness: schema.event.readiness,
           startsAt: schema.event.startsAt, endsAt: schema.event.endsAt, spaceId: schema.event.spaceId,
           spaceName: schema.space.name, spaceColor: schema.space.color, spaceFloor: schema.space.floor,
+          clientId: schema.event.clientId, notifyAt: schema.event.notifyAt,
         })
         .from(schema.event)
         .leftJoin(schema.space, eq(schema.event.spaceId, schema.space.id))
@@ -683,15 +690,28 @@ export async function workspaceRoutes(app: FastifyInstance) {
     ),
   );
 
-  app.patch<{ Params: { id: string }; Body: { done: boolean } }>(
+  // Update a task: done + status + handover note + assignee (for shift tracking).
+  app.patch<{ Params: { id: string } }>(
     '/tasks/:id',
     { onRequest: [app.requireTenant, app.requireWrite] },
     async (req) => {
-      const { done } = z.object({ done: z.boolean() }).parse(req.body);
+      const b = taskUpdateSchema.parse(req.body);
+      // Map the current actor's membership for updatedBy/handover trail.
+      const [me] = await withTenant(req.ctx, (tx) =>
+        tx.select({ id: schema.membership.id }).from(schema.membership)
+          .where(and(eq(schema.membership.tenantId, req.ctx.tenantId!), eq(schema.membership.userId, req.ctx.userId))),
+      );
       return withTenant(req.ctx, async (tx) => {
         const [updated] = await tx
           .update(schema.task)
-          .set({ done, updatedAt: new Date() })
+          .set({
+            ...(b.done !== undefined ? { done: b.done } : {}),
+            ...(b.status !== undefined ? { status: b.status, done: b.status === 'done' } : {}),
+            ...(b.note !== undefined ? { note: b.note } : {}),
+            ...(b.assigneeMembershipId !== undefined ? { assigneeMembershipId: b.assigneeMembershipId } : {}),
+            updatedByMembershipId: me?.id ?? null,
+            updatedAt: new Date(),
+          })
           .where(eq(schema.task.id, req.params.id))
           .returning();
         if (!updated) throw new HttpError(404, 'Task not found');
@@ -699,6 +719,171 @@ export async function workspaceRoutes(app: FastifyInstance) {
       });
     },
   );
+
+  /* ---- Task tracking (all tasks across events, for shift handover) ---- */
+  app.get('/tasks', { onRequest: app.requireTenant }, (req) =>
+    withTenant(req.ctx, (tx) =>
+      tx
+        .select({
+          id: schema.task.id, title: schema.task.title, phase: schema.task.phase, done: schema.task.done,
+          status: schema.task.status, note: schema.task.note, team: schema.task.team,
+          eventId: schema.task.eventId, eventName: schema.event.name,
+          assigneeMembershipId: schema.task.assigneeMembershipId, assigneeName: schema.user.name,
+          updatedAt: schema.task.updatedAt,
+        })
+        .from(schema.task)
+        .leftJoin(schema.event, eq(schema.task.eventId, schema.event.id))
+        .leftJoin(schema.membership, eq(schema.task.assigneeMembershipId, schema.membership.id))
+        .leftJoin(schema.user, eq(schema.membership.userId, schema.user.id))
+        .orderBy(desc(schema.task.updatedAt)),
+    ),
+  );
+
+  /* ---- Shifts ---- */
+  app.get('/shifts', { onRequest: app.requireTenant }, (req) =>
+    withTenant(req.ctx, (tx) =>
+      tx
+        .select({
+          id: schema.shift.id, membershipId: schema.shift.membershipId, name: schema.user.name,
+          startsAt: schema.shift.startsAt, endsAt: schema.shift.endsAt, note: schema.shift.note,
+        })
+        .from(schema.shift)
+        .leftJoin(schema.membership, eq(schema.shift.membershipId, schema.membership.id))
+        .leftJoin(schema.user, eq(schema.membership.userId, schema.user.id))
+        .orderBy(asc(schema.shift.startsAt)),
+    ),
+  );
+  app.post('/shifts', { onRequest: app.requireRole('owner', 'admin') }, async (req) => {
+    const b = shiftSchema.parse(req.body);
+    return withTenant(req.ctx, async (tx) => {
+      const [created] = await tx.insert(schema.shift).values({
+        tenantId: req.ctx.tenantId!, membershipId: b.membershipId, startsAt: new Date(b.startsAt), endsAt: new Date(b.endsAt), note: b.note ?? null,
+      }).returning();
+      await audit(tx, { tenantId: req.ctx.tenantId!, actorId: req.ctx.userId, action: 'shift.create', entity: 'shift', entityId: created.id, after: { membershipId: b.membershipId } });
+      return created;
+    });
+  });
+  app.delete<{ Params: { id: string } }>('/shifts/:id', { onRequest: app.requireRole('owner', 'admin') }, (req) =>
+    withTenant(req.ctx, async (tx) => {
+      const [r] = await tx.delete(schema.shift).where(eq(schema.shift.id, req.params.id)).returning();
+      if (!r) throw new HttpError(404, 'Shift not found');
+      return { id: r.id, deleted: true };
+    }),
+  );
+
+  /* ---- AI work-splitting: divide an event's setup among on-shift workers ---- */
+  app.get<{ Params: { id: string } }>('/events/:id/split-suggest', { onRequest: app.requireRole('owner', 'admin') }, (req) =>
+    withTenant(req.ctx, async (tx) => {
+      const [ev] = await tx.select().from(schema.event).where(eq(schema.event.id, req.params.id));
+      if (!ev) throw new HttpError(404, 'Event not found');
+      // Reserved items (asset type names) for this event.
+      const items = await tx
+        .select({ name: schema.assetType.name, qty: schema.reservation.qty })
+        .from(schema.reservation)
+        .leftJoin(schema.assetType, eq(schema.reservation.resourceId, schema.assetType.id))
+        .where(eq(schema.reservation.eventId, ev.id));
+      // Active workers (ops/crew) to split among.
+      const workers = await tx
+        .select({ membershipId: schema.membership.id, name: schema.user.name })
+        .from(schema.membership)
+        .innerJoin(schema.user, eq(schema.membership.userId, schema.user.id))
+        // Staff that can be assigned work — active or invited (not suspended).
+        .where(and(eq(schema.membership.tenantId, req.ctx.tenantId!), inArray(schema.membership.role, ['ops', 'crew']), inArray(schema.membership.status, ['active', 'invited'])));
+      const plan = await splitWork({
+        eventName: ev.name,
+        items: items.map((i) => ({ name: i.name ?? 'item', qty: i.qty })),
+        workers,
+      });
+      return plan;
+    }),
+  );
+  app.post<{ Params: { id: string } }>('/events/:id/split-apply', { onRequest: app.requireRole('owner', 'admin') }, async (req) => {
+    const b = splitApplySchema.parse(req.body);
+    return withTenant(req.ctx, async (tx) => {
+      const [ev] = await tx.select().from(schema.event).where(eq(schema.event.id, req.params.id));
+      if (!ev) throw new HttpError(404, 'Event not found');
+      const created = await tx.insert(schema.task).values(
+        b.assignments.map((a) => ({
+          tenantId: req.ctx.tenantId!, eventId: ev.id, title: a.title, phase: a.phase,
+          assigneeMembershipId: a.membershipId, team: 'setup', status: 'todo' as const,
+        })),
+      ).returning();
+      await audit(tx, { tenantId: req.ctx.tenantId!, actorId: req.ctx.userId, action: 'work.split', entity: 'event', entityId: ev.id, after: { tasks: created.length } });
+      return { created: created.length };
+    });
+  });
+
+  /* ---- Clients ---- */
+  app.get('/clients', { onRequest: app.requireTenant }, (req) =>
+    withTenant(req.ctx, (tx) => tx.select().from(schema.client).orderBy(asc(schema.client.name))),
+  );
+  app.post('/clients', { onRequest: app.requireRole('owner', 'admin', 'ops') }, async (req) => {
+    const b = clientSchema.parse(req.body);
+    return withTenant(req.ctx, async (tx) => {
+      const [created] = await tx.insert(schema.client).values({
+        tenantId: req.ctx.tenantId!, name: b.name, contactName: b.contactName ?? null,
+        contactEmail: b.contactEmail || null, phone: b.phone ?? null, notes: b.notes ?? null,
+      }).returning();
+      await audit(tx, { tenantId: req.ctx.tenantId!, actorId: req.ctx.userId, action: 'client.create', entity: 'client', entityId: created.id, after: { name: created.name } });
+      return created;
+    });
+  });
+  app.patch<{ Params: { id: string } }>('/clients/:id', { onRequest: app.requireRole('owner', 'admin', 'ops') }, async (req) => {
+    const b = clientSchema.partial().parse(req.body);
+    return withTenant(req.ctx, async (tx) => {
+      const [updated] = await tx.update(schema.client).set({
+        ...(b.name !== undefined ? { name: b.name } : {}),
+        ...(b.contactName !== undefined ? { contactName: b.contactName } : {}),
+        ...(b.contactEmail !== undefined ? { contactEmail: b.contactEmail || null } : {}),
+        ...(b.phone !== undefined ? { phone: b.phone } : {}),
+        ...(b.notes !== undefined ? { notes: b.notes } : {}),
+        updatedAt: new Date(),
+      }).where(eq(schema.client.id, req.params.id)).returning();
+      if (!updated) throw new HttpError(404, 'Client not found');
+      return updated;
+    });
+  });
+  app.delete<{ Params: { id: string } }>('/clients/:id', { onRequest: app.requireRole('owner', 'admin') }, (req) =>
+    withTenant(req.ctx, async (tx) => {
+      const [r] = await tx.delete(schema.client).where(eq(schema.client.id, req.params.id)).returning();
+      if (!r) throw new HttpError(404, 'Client not found');
+      return { id: r.id, deleted: true };
+    }),
+  );
+
+  /* ---- Event scheduling: link a client + schedule the team email reminder ---- */
+  app.patch<{ Params: { id: string } }>('/events/:id/schedule', { onRequest: [app.requireTenant, app.requireWrite] }, async (req) => {
+    const b = eventScheduleSchema.parse(req.body);
+    return withTenant(req.ctx, async (tx) => {
+      const [updated] = await tx.update(schema.event).set({
+        ...(b.clientId !== undefined ? { clientId: b.clientId } : {}),
+        ...(b.notifyAt !== undefined ? { notifyAt: b.notifyAt ? new Date(b.notifyAt) : null, notifySent: false } : {}),
+        updatedAt: new Date(),
+      }).where(eq(schema.event.id, req.params.id)).returning();
+      if (!updated) throw new HttpError(404, 'Event not found');
+      return updated;
+    });
+  });
+
+  /* ---- Offers / invoices: mark a quote sent (offer) or accepted (invoice) ---- */
+  app.patch<{ Params: { id: string } }>('/quotes/:id', { onRequest: app.requireRole('owner', 'admin', 'ops') }, async (req) => {
+    const { status } = z.object({ status: z.enum(['draft', 'sent', 'accepted', 'rejected']) }).parse(req.body);
+    return withTenant(req.ctx, async (tx) => {
+      const [updated] = await tx.update(schema.quote).set({ status, updatedAt: new Date() }).where(eq(schema.quote.id, req.params.id)).returning();
+      if (!updated) throw new HttpError(404, 'Quote not found');
+      // Email the client when an offer is sent (best-effort; simulated without a key).
+      if (status === 'sent' && updated.eventId) {
+        const [ev] = await tx.select({ name: schema.event.name, clientId: schema.event.clientId }).from(schema.event).where(eq(schema.event.id, updated.eventId));
+        if (ev?.clientId) {
+          const [cl] = await tx.select().from(schema.client).where(eq(schema.client.id, ev.clientId));
+          if (cl?.contactEmail) {
+            await sendEmail({ to: cl.contactEmail, subject: `Your proposal for ${ev.name}`, text: `Hi ${cl.contactName ?? cl.name},\n\nYour proposal total is ${updated.currency} ${updated.total}.\n\n— ${''}` });
+          }
+        }
+      }
+      return updated;
+    });
+  });
 
   /* ---- Members (settings → team) ----
      NOTE: the membership_read RLS policy is intentionally permissive (it also matches
@@ -716,6 +901,7 @@ export async function workspaceRoutes(app: FastifyInstance) {
           avatarUrl: schema.user.avatarUrl,
           role: schema.membership.role,
           status: schema.membership.status,
+          navOverrides: schema.membership.navOverrides,
         })
         .from(schema.membership)
         .innerJoin(schema.user, eq(schema.membership.userId, schema.user.id))
@@ -795,7 +981,12 @@ export async function workspaceRoutes(app: FastifyInstance) {
         }
         const [updated] = await tx
           .update(schema.membership)
-          .set({ ...(body.role ? { role: body.role } : {}), ...(body.status ? { status: body.status } : {}), updatedAt: new Date() })
+          .set({
+            ...(body.role ? { role: body.role } : {}),
+            ...(body.status ? { status: body.status } : {}),
+            ...(body.navOverrides !== undefined ? { navOverrides: body.navOverrides } : {}),
+            updatedAt: new Date(),
+          })
           .where(eq(schema.membership.id, req.params.id))
           .returning();
         await audit(tx, {

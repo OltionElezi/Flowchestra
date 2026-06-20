@@ -12,7 +12,7 @@ DO $$
 DECLARE
   tbl text;
   scoped text[] := ARRAY[
-    'membership','floor','space','asset_type','asset','asset_location_log',
+    'membership','shift','client','floor','space','asset_type','asset','asset_location_log',
     'warehouse','stock',
     'event_request','event','quote','quote_line','reservation',
     'task','conflict','notification','audit_log'

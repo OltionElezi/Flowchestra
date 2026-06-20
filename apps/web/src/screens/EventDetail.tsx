@@ -4,12 +4,15 @@
  * reserved assets, the setup/teardown task plan (toggle done), and any detected
  * conflicts. This is the "what's next?" page. All actions hit the live API.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useApi } from '../lib/useApi';
 import { api, ApiError } from '../lib/api';
 import { useAuth } from '../auth/AuthContext';
-import { Card, Button, MiniButton, StatusPill, Badge, eventStatusToOperational } from '../components/ui';
+import { Card, Button, MiniButton, Select, StatusPill, Badge, eventStatusToOperational } from '../components/ui';
 import type { EventStatus } from '@flowchestra/shared';
+
+interface SplitAssignment { membershipId: string; name: string; title: string }
+interface ClientRow { id: string; name: string }
 
 interface Task { id: string; title: string; phase: string; team: string | null; done: boolean }
 interface QuoteLine { label: string; amount: string; kind: string }
@@ -18,6 +21,7 @@ interface Detail {
   event: {
     id: string; name: string; type: string | null; status: EventStatus; attendees: number; readiness: string;
     startsAt: string | null; endsAt: string | null; spaceName: string | null; spaceColor: string | null; spaceFloor: string | null;
+    clientId: string | null; notifyAt: string | null;
   };
   tasks: Task[];
   quote: { total: string; currency: string; status: string; lines: QuoteLine[] } | null;
@@ -54,6 +58,31 @@ export function EventDetail({ id, onBack }: { id: string; onBack: () => void }) 
   const generateQuote = () => act(() => api(`/events/${id}/quote`, { method: 'POST' }), 'Proposal generated');
   const toggleTask = (t: Task) => act(() => api(`/tasks/${t.id}`, { method: 'PATCH', body: JSON.stringify({ done: !t.done }) }), '');
   const remove = () => act(async () => { await api(`/events/${id}`, { method: 'DELETE' }); onBack(); }, 'Deleted');
+
+  // Clients + scheduling (link a client, schedule the team email reminder).
+  const clients = useApi<ClientRow[]>('/clients');
+  const [clientId, setClientId] = useState('');
+  const [notifyAt, setNotifyAt] = useState('');
+  useEffect(() => {
+    if (data) {
+      setClientId(data.event.clientId ?? '');
+      setNotifyAt(data.event.notifyAt ? new Date(data.event.notifyAt).toISOString().slice(0, 16) : '');
+    }
+  }, [data?.event.id]);
+  const saveSchedule = () => act(
+    () => api(`/events/${id}/schedule`, { method: 'PATCH', body: JSON.stringify({ clientId: clientId || null, notifyAt: notifyAt ? new Date(notifyAt).toISOString() : null }) }),
+    'Schedule saved',
+  );
+
+  // AI work-splitting among on-shift workers.
+  const [split, setSplit] = useState<SplitAssignment[] | null>(null);
+  const suggestSplit = async () => {
+    setBusy(true); setMsg(null);
+    try { const p = await api<{ assignments: SplitAssignment[] }>(`/events/${id}/split-suggest`); setSplit(p.assignments); if (!p.assignments.length) setMsg('No workers/items to split (add ops/crew + reserve assets).'); }
+    catch (e) { setMsg(e instanceof ApiError ? e.message : 'Could not suggest'); }
+    finally { setBusy(false); }
+  };
+  const applySplit = () => act(async () => { await api(`/events/${id}/split-apply`, { method: 'POST', body: JSON.stringify({ assignments: split!.map((s) => ({ membershipId: s.membershipId, title: s.title })) }) }); setSplit(null); }, 'Work assigned to the crew');
 
   if (loading) return <div style={{ color: 'var(--text-muted)' }}>Loading event…</div>;
   if (!data) return <div style={{ color: 'var(--text-muted)' }}>Event not found. <button onClick={onBack} style={linkBtn}>Back</button></div>;
@@ -155,6 +184,42 @@ export function EventDetail({ id, onBack }: { id: string; onBack: () => void }) 
           </div>
         </Card>
       </div>
+
+      {/* Client + scheduling + AI work split */}
+      {canWrite && (
+        <Card style={{ padding: 18 }}>
+          <div style={head}>Client & scheduling</div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 12, alignItems: 'end', marginTop: 12 }}>
+            <Select label="Client" value={clientId} onChange={setClientId} options={[['', 'No client'], ...(clients.data ?? []).map((c) => [c.id, c.name] as [string, string])]} />
+            <label style={{ display: 'block' }}>
+              <span style={{ display: 'block', fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--text-muted)', marginBottom: 6 }}>Email the team at</span>
+              <input type="datetime-local" value={notifyAt} onChange={(e) => setNotifyAt(e.target.value)} style={{ width: '100%', padding: '10px 12px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-default)', fontSize: 'var(--text-md)', outline: 'none', boxSizing: 'border-box' }} />
+            </label>
+            <Button onClick={saveSchedule} disabled={busy}>Save</Button>
+          </div>
+
+          <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid var(--border-subtle)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-body)' }}>Let AI divide the setup work among on-shift crew.</span>
+              <MiniButton onClick={suggestSplit} disabled={busy}>AI: split setup work</MiniButton>
+            </div>
+            {split && split.length > 0 && (
+              <div style={{ marginTop: 12 }}>
+                {split.map((s, i) => (
+                  <div key={i} style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--border-subtle)', fontSize: 'var(--text-sm)' }}>
+                    <span style={{ color: 'var(--text-strong)' }}>{s.title}</span>
+                    <span style={{ color: 'var(--text-muted)' }}>{s.name}</span>
+                  </div>
+                ))}
+                <div style={{ marginTop: 12, display: 'flex', gap: 8 }}>
+                  <Button onClick={applySplit} disabled={busy}>Accept & assign</Button>
+                  <MiniButton onClick={() => setSplit(null)}>Discard</MiniButton>
+                </div>
+              </div>
+            )}
+          </div>
+        </Card>
+      )}
 
       {/* Task plan */}
       <Card style={{ padding: 18 }}>

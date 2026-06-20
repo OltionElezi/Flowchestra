@@ -219,6 +219,67 @@ export function buildScenarios(bots: Bots): Scenario[] {
       assert(!!r.body.answer && r.body.answer.length > 0, 'non-empty answer');
     }),
 
+    /* ---------------- Operations: shifts, task-tracking, AI work-split ---------------- */
+    S('Operations', 'admin assigns a shift to a worker', async () => {
+      const b = new Bot('ops'); await b.registerBuilding(`Ops ${uniq()}`, email(), PASS);
+      const inv = await b.post<{ id: string }>('/members', { email: email(), name: 'Oli', role: 'crew' });
+      const sh = await b.post<{ id: string }>('/shifts', { membershipId: inv.body.id, startsAt: '2026-10-15T08:00:00.000Z', endsAt: '2026-10-15T16:00:00.000Z', note: 'morning' });
+      assertStatus(sh, 200, 'create shift');
+      assert((await b.get<unknown[]>('/shifts')).body.length === 1, 'shift listed');
+    }),
+    S('Operations', 'task tracking: status + handover note persist', async () => {
+      const b = new Bot('ops'); await b.registerBuilding(`Ops ${uniq()}`, email(), PASS);
+      const { room } = await provisionBuilding(b);
+      const ev = await b.post<{ id: string }>('/events', { name: 'Trk', attendees: 30, spaceId: room.id });
+      const tasks = await b.get<{ id: string }[]>(`/events/${ev.body.id}/tasks`);
+      const upd = await b.patch<{ status: string; note: string }>(`/tasks/${tasks.body[0].id}`, { status: 'blocked', note: 'Room 1 — TV missing' });
+      assertStatus(upd, 200, 'update task'); assertEq(upd.body.status, 'blocked', 'status saved'); assertEq(upd.body.note, 'Room 1 — TV missing', 'note saved');
+      const all = await b.get<{ note: string | null }[]>('/tasks');
+      assert(all.body.some((t) => t.note === 'Room 1 — TV missing'), 'note visible in task tracking');
+    }),
+    S('Operations', 'AI suggests + applies a work split to crew', async () => {
+      const b = new Bot('ops'); await b.registerBuilding(`Ops ${uniq()}`, email(), PASS);
+      const { chairs, room } = await provisionBuilding(b);
+      const crew = await b.post<{ id: string }>('/members', { email: email(), name: 'Sindi', role: 'crew' });
+      const ev = await b.post<{ id: string }>('/events', { name: 'Split', attendees: 50, spaceId: room.id, startsAt: '2026-10-15T09:00:00.000Z', endsAt: '2026-10-15T17:00:00.000Z' });
+      await b.post(`/events/${ev.body.id}/reserve`, { items: [{ assetTypeId: chairs.id, qty: 30 }] });
+      const sug = await b.get<{ assignments: { membershipId: string; title: string }[] }>(`/events/${ev.body.id}/split-suggest`);
+      assertStatus(sug, 200, 'split-suggest');
+      assert(sug.body.assignments.length >= 1, 'at least one assignment proposed');
+      const ap = await b.post<{ created: number }>(`/events/${ev.body.id}/split-apply`, { assignments: [{ membershipId: crew.body.id, title: 'Set up 30 chairs' }] });
+      assert(ap.body.created === 1, 'task assigned');
+    }),
+    S('Permissions', 'admin hides a menu item for a member (navOverrides)', async () => {
+      const b = new Bot('perm'); await b.registerBuilding(`Perm ${uniq()}`, email(), PASS);
+      const inv = await b.post<{ id: string }>('/members', { email: email(), name: 'V', role: 'ops' });
+      const r = await b.patch<{ navOverrides: Record<string, boolean> }>(`/members/${inv.body.id}`, { navOverrides: { billing: false } });
+      assertStatus(r, 200, 'set navOverrides');
+      const members = await b.get<{ id: string; navOverrides: Record<string, boolean> }[]>('/members');
+      assertEq(members.body.find((m) => m.id === inv.body.id)?.navOverrides.billing, false, 'override persisted');
+    }),
+
+    /* ---------------- Clients + offers + scheduling ---------------- */
+    S('Clients', 'create a client and link it to an event + schedule reminder', async () => {
+      const b = new Bot('cl'); await b.registerBuilding(`Cl ${uniq()}`, email(), PASS);
+      const { room } = await provisionBuilding(b);
+      const cl = await b.post<{ id: string; name: string }>('/clients', { name: 'Vodafone', contactEmail: 'events@voda.al' });
+      assertStatus(cl, 200, 'create client');
+      const ev = await b.post<{ id: string }>('/events', { name: 'Corp', attendees: 60, spaceId: room.id });
+      const sch = await b.patch<{ clientId: string | null }>(`/events/${ev.body.id}/schedule`, { clientId: cl.body.id, notifyAt: '2026-10-14T09:00:00.000Z' });
+      assertStatus(sch, 200, 'schedule + link client');
+      const detail = await b.get<{ event: { clientId: string | null } }>(`/events/${ev.body.id}`);
+      assertEq(detail.body.event.clientId, cl.body.id, 'client linked on event');
+    }),
+    S('Clients', 'offer/invoice: mark a quote sent then accepted', async () => {
+      const b = new Bot('cl'); await b.registerBuilding(`Cl ${uniq()}`, email(), PASS);
+      const { room } = await provisionBuilding(b);
+      const ev = await b.post<{ id: string }>('/events', { name: 'Q', attendees: 40, spaceId: room.id, startsAt: '2026-10-15T09:00:00.000Z', endsAt: '2026-10-15T17:00:00.000Z' });
+      await b.post(`/events/${ev.body.id}/quote`);
+      const q = (await b.get<{ id: string }[]>('/quotes')).body[0];
+      assertEq((await b.patch<{ status: string }>(`/quotes/${q.id}`, { status: 'sent' })).body.status, 'sent', 'offer sent');
+      assertEq((await b.patch<{ status: string }>(`/quotes/${q.id}`, { status: 'accepted' })).body.status, 'accepted', 'invoice accepted');
+    }),
+
     /* ---------------- Realtime ---------------- */
     S('Realtime', 'tenant room receives event.changed on transition', async () => {
       const b = new Bot('rt'); await b.registerBuilding(`Rt ${uniq()}`, email(), PASS);

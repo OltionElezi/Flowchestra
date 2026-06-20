@@ -3,7 +3,7 @@ import { useAuth } from '../auth/AuthContext';
 import { Button, Field, Card } from '../components/ui';
 import { ApiError } from '../lib/api';
 
-export function Login({ onRegister, onHome }: { onRegister?: () => void; onHome?: () => void } = {}) {
+export function Login({ onRegister, onHome, onReset }: { onRegister?: () => void; onHome?: () => void; onReset?: () => void } = {}) {
   const { login } = useAuth();
   const [email, setEmail] = useState('demo@flowchestra.dev');
   const [password, setPassword] = useState('flowchestra');
@@ -51,6 +51,12 @@ export function Login({ onRegister, onHome }: { onRegister?: () => void; onHome?
           )}
           <Button type="submit" full disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</Button>
         </form>
+
+        {onReset && (
+          <div style={{ marginTop: 12, fontSize: 'var(--text-sm)' }}>
+            <button type="button" onClick={onReset} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: 0 }}>Forgot password?</button>
+          </div>
+        )}
 
         {onRegister && (
           <div style={{ marginTop: 16, fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>

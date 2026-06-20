@@ -13,7 +13,7 @@ import { Icon } from '../components/Icon';
 import { IconPicker } from '../components/IconPicker';
 import { ASSET_CATEGORIES } from '@flowchestra/shared';
 
-interface WarehouseQty { warehouseId: string; warehouseName: string; qty: number }
+interface WarehouseQty { warehouseId: string; warehouseName: string; qty: number; reserved: number; free: number }
 interface Product {
   assetTypeId: string; name: string; category: string; unit: string; icon: string | null;
   total: number; reserved: number; available: number; byWarehouse: WarehouseQty[];
@@ -46,6 +46,12 @@ export function Inventory() {
   const [pOpen, setPOpen] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  // Transfer-stock modal
+  const [transfer, setTransfer] = useState<Product | null>(null);
+  const [tFrom, setTFrom] = useState('');
+  const [tTo, setTTo] = useState('');
+  const [tQty, setTQty] = useState('');
+
   const whs = warehouses.data ?? [];
   const rows = products.data?.products ?? [];
 
@@ -69,9 +75,19 @@ export function Inventory() {
     try { await api(`/products/${p.assetTypeId}`, { method: 'DELETE' }); flash('ok', `${p.name} removed`); reload(); }
     catch (e) { flash('err', e instanceof ApiError ? e.message : 'Failed'); }
   };
+  const openTransfer = (p: Product) => { setTransfer(p); setTFrom(p.byWarehouse[0]?.warehouseId ?? ''); setTTo(whs.find((w) => w.id !== p.byWarehouse[0]?.warehouseId)?.id ?? ''); setTQty(''); };
+  const doTransfer = async () => {
+    if (!transfer) return; setBusy(true);
+    try {
+      await api(`/products/${transfer.assetTypeId}/transfer`, { method: 'POST', body: JSON.stringify({ fromWarehouseId: tFrom, toWarehouseId: tTo, qty: Number(tQty) || 0 }) });
+      flash('ok', `Moved ${tQty} ${transfer.name}`); setTransfer(null); reload();
+    } catch (e) { flash('err', e instanceof ApiError ? e.message : 'Failed'); } finally { setBusy(false); }
+  };
 
   const qtyFor = (p: Product, whId: string) => p.byWarehouse.find((w) => w.warehouseId === whId)?.qty ?? 0;
-  const gridCols = `minmax(180px,1.4fr) ${whs.map(() => '90px').join(' ')} 80px 80px`;
+  const whCell = (p: Product, whId: string) => p.byWarehouse.find((w) => w.warehouseId === whId);
+  // Product | one column per warehouse | Total | Free | Actions
+  const gridCols = `minmax(170px,1.3fr) ${whs.map(() => 'minmax(96px,1fr)').join(' ')} 64px 64px 84px`;
 
   return (
     <div style={{ maxWidth: 'var(--content-max)', display: 'flex', flexDirection: 'column', gap: 20 }}>
@@ -138,6 +154,7 @@ export function Inventory() {
           {whs.map((w) => <span key={w.id} style={{ ...head, textAlign: 'right' }}>{w.name}</span>)}
           <span style={{ ...head, textAlign: 'right' }}>Total</span>
           <span style={{ ...head, textAlign: 'right' }}>Free</span>
+          <span style={{ ...head, textAlign: 'right' }}>{canManage ? 'Manage' : ''}</span>
         </div>
 
         {products.loading && <div style={{ padding: 18, color: 'var(--text-muted)' }}>Loading…</div>}
@@ -150,20 +167,29 @@ export function Inventory() {
                 <span style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-muted)', marginLeft: 8, textTransform: 'capitalize' }}>{p.category}</span>
               </span>
             </span>
-            {whs.map((w) => (
-              <span key={w.id} style={{ textAlign: 'right' }}>
-                {canManage ? (
-                  <input type="number" min={0} defaultValue={qtyFor(p, w.id)}
-                    onBlur={(e) => { const v = parseInt(e.target.value || '0', 10); if (v !== qtyFor(p, w.id)) setStock(p.assetTypeId, w.id, v); }}
-                    style={{ width: 64, textAlign: 'right', padding: '5px 8px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-default)', fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', outline: 'none' }} />
-                ) : (
-                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', color: 'var(--text-body)' }}>{qtyFor(p, w.id)}</span>
-                )}
-              </span>
-            ))}
+            {whs.map((w) => {
+              const cell = whCell(p, w.id);
+              const free = cell?.free ?? qtyFor(p, w.id);
+              const reserved = cell?.reserved ?? 0;
+              return (
+                <span key={w.id} style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2 }}>
+                  {canManage ? (
+                    <input type="number" min={0} defaultValue={qtyFor(p, w.id)}
+                      onBlur={(e) => { const v = parseInt(e.target.value || '0', 10); if (v !== qtyFor(p, w.id)) setStock(p.assetTypeId, w.id, v); }}
+                      style={{ width: 64, textAlign: 'right', padding: '5px 8px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-default)', fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', outline: 'none' }} />
+                  ) : (
+                    <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', color: 'var(--text-body)' }}>{qtyFor(p, w.id)}</span>
+                  )}
+                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-2xs)', color: free > 0 ? 'var(--status-available)' : 'var(--text-faint)' }}>
+                    {free} free{reserved > 0 ? ` · ${reserved} held` : ''}
+                  </span>
+                </span>
+              );
+            })}
             <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', fontWeight: 600, color: 'var(--text-strong)', textAlign: 'right' }}>{p.total}</span>
-            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', color: p.available > 0 ? 'var(--status-available)' : 'var(--status-conflict)', textAlign: 'right', display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 8 }}>
-              {p.available}
+            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', fontWeight: 600, color: p.available > 0 ? 'var(--status-available)' : 'var(--status-conflict)', textAlign: 'right' }}>{p.available}</span>
+            <span style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 6 }}>
+              {canManage && whs.length >= 2 && <MiniButton onClick={() => openTransfer(p)} title="Transfer between warehouses">⇄</MiniButton>}
               {canManage && <MiniButton tone="danger" onClick={() => removeProduct(p)} title="Remove product">×</MiniButton>}
             </span>
           </div>
@@ -174,6 +200,33 @@ export function Inventory() {
           </div>
         )}
       </Card>
+
+      {/* Transfer stock between warehouses */}
+      {transfer && (() => {
+        const fromCell = transfer.byWarehouse.find((w) => w.warehouseId === tFrom);
+        const maxFree = fromCell?.free ?? 0;
+        return (
+          <div onClick={() => setTransfer(null)} style={{ position: 'fixed', inset: 0, zIndex: 100, background: 'rgba(17,17,17,0.45)', display: 'grid', placeItems: 'center', padding: 24 }}>
+            <div onClick={(e) => e.stopPropagation()} style={{ width: 440, background: 'var(--surface-card)', borderRadius: 'var(--radius-md)', boxShadow: 'var(--shadow-popover)', padding: 22 }}>
+              <div style={{ fontFamily: 'var(--font-display)', fontWeight: 700, fontSize: 'var(--text-lg)', color: 'var(--text-strong)', display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Icon name={transfer.icon} size={18} /> Move {transfer.name}
+              </div>
+              <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', margin: '6px 0 16px' }}>Transfer stock between warehouses. Only free (un-reserved) stock can move.</p>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+                <Select label="From" value={tFrom} onChange={setTFrom} options={transfer.byWarehouse.map((w) => [w.warehouseId, `${w.warehouseName} (${w.free} free)`] as [string, string])} />
+                <Select label="To" value={tTo} onChange={setTTo} options={whs.filter((w) => w.id !== tFrom).map((w) => [w.id, w.name] as [string, string])} />
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <Field label={`Quantity (max ${maxFree})`} type="number" value={tQty} onChange={setTQty} placeholder="e.g. 50" />
+                </div>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 18 }}>
+                <MiniButton onClick={() => setTransfer(null)}>Cancel</MiniButton>
+                <Button onClick={doTransfer} disabled={busy || !tFrom || !tTo || !tQty || Number(tQty) <= 0 || Number(tQty) > maxFree}>Transfer</Button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

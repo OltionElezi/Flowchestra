@@ -1,24 +1,30 @@
 /**
- * Operations planner — pick an event, see its auto-generated task plan grouped by
- * phase (T-7, T-2, event day, post), and tick tasks done (PATCH /tasks/:id).
- * Mirrors ui_kits/backstage/PlannerScreen.jsx.
+ * Operations — pick an event from the dropdown, see its auto-generated task plan grouped
+ * by phase (T-7, T-2, event day, post). Each task carries the shift-handover fields that
+ * used to live in Task Tracking: status, assignee and a handover note (PATCH /tasks/:id).
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useApi } from '../lib/useApi';
 import { api } from '../lib/api';
 import { useAuth } from '../auth/AuthContext';
-import { Card, StatusPill, Badge, eventStatusToOperational } from '../components/ui';
+import { Card, Select, StatusPill, Badge, eventStatusToOperational } from '../components/ui';
+import { TASK_STATUSES } from '@flowchestra/shared';
 import type { EventStatus } from '@flowchestra/shared';
 
 interface Ev { id: string; name: string; status: EventStatus; attendees: number; spaceName: string | null; spaceColor: string | null }
-interface Task { id: string; title: string; phase: string; team: string | null; done: boolean }
+interface Task { id: string; title: string; phase: string; team: string | null; done: boolean; status: string; note: string | null; assigneeMembershipId: string | null }
+interface Member { id: string; name: string; status: string }
 
 const PHASES: [string, string][] = [['t7', 'T–7 days'], ['t2', 'T–2 days'], ['event_day', 'Event day'], ['post', 'Post-event']];
+const STATUS_TONE: Record<string, string> = {
+  todo: 'var(--text-muted)', in_progress: 'var(--status-setup)', blocked: 'var(--status-conflict)', done: 'var(--status-available)',
+};
 
 export function Planner() {
   const { role } = useAuth();
   const canWrite = role === 'owner' || role === 'admin' || role === 'ops';
   const events = useApi<Ev[]>('/events');
+  const members = useApi<Member[]>('/members');
   const [eventId, setEventId] = useState<string | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
 
@@ -26,40 +32,33 @@ export function Planner() {
     if (!eventId && events.data?.length) setEventId(events.data[0].id);
   }, [events.data, eventId]);
 
-  useEffect(() => {
-    if (!eventId) return;
-    api<Task[]>(`/events/${eventId}/tasks`).then(setTasks).catch(() => setTasks([]));
-  }, [eventId]);
+  const reloadTasks = () => { if (eventId) api<Task[]>(`/events/${eventId}/tasks`).then(setTasks).catch(() => setTasks([])); };
+  useEffect(reloadTasks, [eventId]);
 
-  const toggle = async (t: Task) => {
-    if (!canWrite) return; // crew/viewer are read-only here (server enforces the same)
-    setTasks((ts) => ts.map((x) => (x.id === t.id ? { ...x, done: !x.done } : x)));
-    try { await api(`/tasks/${t.id}`, { method: 'PATCH', body: JSON.stringify({ done: !t.done }) }); }
-    catch { setTasks((ts) => ts.map((x) => (x.id === t.id ? { ...x, done: t.done } : x))); }
+  const patch = async (t: Task, body: Record<string, unknown>) => {
+    if (!canWrite) return;
+    try { await api(`/tasks/${t.id}`, { method: 'PATCH', body: JSON.stringify(body) }); reloadTasks(); }
+    catch { /* ignore — reload keeps UI truthful */ }
   };
 
+  const memberOpts: [string, string][] = useMemo(
+    () => [['', 'Unassigned'], ...(members.data ?? []).filter((m) => m.status === 'active').map((m) => [m.id, m.name] as [string, string])],
+    [members.data],
+  );
+  const eventOpts: [string, string][] = (events.data ?? []).map((e) => [e.id, e.name] as [string, string]);
+
   const current = events.data?.find((e) => e.id === eventId);
-  const done = tasks.filter((t) => t.done).length;
+  const done = tasks.filter((t) => t.status === 'done').length;
   const pct = tasks.length ? Math.round((done / tasks.length) * 100) : 0;
+  const cols = '1.7fr 130px 150px 1.6fr';
 
   return (
-    <div style={{ maxWidth: 980, display: 'flex', flexDirection: 'column', gap: 24 }}>
-      {/* Event selector */}
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        {(events.data ?? []).map((e) => {
-          const active = e.id === eventId;
-          return (
-            <button key={e.id} onClick={() => setEventId(e.id)} style={{
-              display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', borderRadius: 'var(--radius-sm)', cursor: 'pointer',
-              border: `1px solid ${active ? 'var(--tenant-accent)' : 'var(--border-default)'}`,
-              background: active ? 'var(--tenant-accent-soft)' : 'var(--surface-card)', fontSize: 'var(--text-sm)', fontWeight: 600,
-              color: active ? 'var(--tenant-accent-ink)' : 'var(--text-body)',
-            }}>
-              <span style={{ width: 8, height: 8, borderRadius: 2, background: e.spaceColor ?? 'var(--concrete-400)' }} />
-              {e.name}
-            </button>
-          );
-        })}
+    <div style={{ maxWidth: 1080, display: 'flex', flexDirection: 'column', gap: 22 }}>
+      {/* Event selector — every event in the workspace */}
+      <div style={{ display: 'flex', alignItems: 'flex-end', gap: 12, flexWrap: 'wrap' }}>
+        <div style={{ minWidth: 320 }}>
+          <Select label={`Event (${(events.data ?? []).length})`} value={eventId ?? ''} onChange={(v) => setEventId(v || null)} options={eventOpts.length ? eventOpts : [['', 'No events yet']]} />
+        </div>
       </div>
 
       {current && (
@@ -90,18 +89,28 @@ export function Planner() {
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
                 <span style={{ fontFamily: 'var(--font-display)', fontSize: 'var(--text-md)', fontWeight: 600, color: 'var(--text-strong)' }}>{label}</span>
                 <span style={{ flex: 1, height: 1, background: 'var(--border-subtle)' }} />
-                <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>{items.filter((i) => i.done).length}/{items.length}</span>
+                <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>{items.filter((i) => i.status === 'done').length}/{items.length}</span>
               </div>
               <Card style={{ overflow: 'hidden' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: cols, gap: 12, padding: '9px 16px', background: 'var(--surface-sunken)', borderBottom: '1px solid var(--border-subtle)', fontSize: 'var(--text-2xs)', textTransform: 'uppercase', letterSpacing: 'var(--tracking-label)', color: 'var(--text-muted)', fontWeight: 600 }}>
+                  <span>Task</span><span>Status</span><span>Assignee</span><span>Handover note</span>
+                </div>
                 {items.map((t, i) => (
-                  <div key={t.id} onClick={() => toggle(t)} style={{ display: 'flex', alignItems: 'center', gap: 13, padding: '12px 16px', borderTop: i ? '1px solid var(--border-subtle)' : 'none', cursor: canWrite ? 'pointer' : 'default' }}>
-                    <span style={{
-                      width: 20, height: 20, borderRadius: 'var(--radius-xs)', flex: 'none', display: 'grid', placeItems: 'center',
-                      border: `1.5px solid ${t.done ? 'var(--status-available)' : 'var(--border-strong)'}`,
-                      background: t.done ? 'var(--status-available)' : 'transparent', color: '#fff', fontSize: 12, fontWeight: 700,
-                    }}>{t.done ? '✓' : ''}</span>
-                    <span style={{ flex: 1, fontSize: 'var(--text-md)', color: t.done ? 'var(--text-muted)' : 'var(--text-strong)', textDecoration: t.done ? 'line-through' : 'none' }}>{t.title}</span>
-                    {t.team && <Badge tone="neutral">{t.team}</Badge>}
+                  <div key={t.id} style={{ display: 'grid', gridTemplateColumns: cols, gap: 12, alignItems: 'center', padding: '10px 16px', borderTop: i ? '1px solid var(--border-subtle)' : 'none' }}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                      <span style={{ fontSize: 'var(--text-sm)', color: t.status === 'done' ? 'var(--text-muted)' : 'var(--text-strong)', textDecoration: t.status === 'done' ? 'line-through' : 'none' }}>{t.title}</span>
+                      {t.team && <Badge tone="neutral">{t.team}</Badge>}
+                    </span>
+                    {canWrite
+                      ? <Select value={t.status} onChange={(v) => patch(t, { status: v })} options={TASK_STATUSES.map((s) => [s, s.replace('_', ' ')])} compact />
+                      : <span style={{ fontSize: 'var(--text-xs)', fontWeight: 700, color: STATUS_TONE[t.status] }}>{t.status.replace('_', ' ')}</span>}
+                    {canWrite
+                      ? <Select value={t.assigneeMembershipId ?? ''} onChange={(v) => patch(t, { assigneeMembershipId: v || null })} options={memberOpts} compact />
+                      : <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-body)' }}>{(members.data ?? []).find((m) => m.id === t.assigneeMembershipId)?.name ?? '—'}</span>}
+                    {canWrite
+                      ? <input defaultValue={t.note ?? ''} placeholder="e.g. TV still missing" onBlur={(e) => { if (e.target.value !== (t.note ?? '')) patch(t, { note: e.target.value }); }}
+                          style={{ width: '100%', padding: '5px 8px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-default)', fontSize: 'var(--text-sm)', outline: 'none', boxSizing: 'border-box' }} />
+                      : <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>{t.note ?? '—'}</span>}
                   </div>
                 ))}
               </Card>
@@ -109,6 +118,7 @@ export function Planner() {
           );
         })}
         {eventId && tasks.length === 0 && <div style={{ color: 'var(--text-muted)' }}>No tasks for this event yet.</div>}
+        {!events.loading && (events.data ?? []).length === 0 && <div style={{ color: 'var(--text-muted)' }}>No events yet — create one from New Request.</div>}
       </div>
     </div>
   );

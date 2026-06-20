@@ -15,7 +15,18 @@ interface Asset { name: string; category: string; qty: number }
 interface Plan { venueType?: string; spaces: Space[]; assetTypes: Asset[]; source: string }
 
 const KINDS: [string, string][] = [['hall', 'Hall'], ['outdoor', 'Outdoor'], ['unit', 'Room / unit'], ['corridor', 'Corridor'], ['entrance', 'Entrance']];
+// Short inline hint shown in the assistant bubble.
 const EXAMPLE = "We're a 4-floor hotel. A grand ballroom for 400 guests, two conference rooms for 60 each, a rooftop terrace for 120, and a lobby with a reception desk.";
+// The full Pyramid of Tirana model inserted by "Use the example".
+const PYRAMID_EXAMPLE = `The Pyramid of Tirana is a radial building with a central atrium and the iconic staircase. Floors: Kati -1, Kati 0, Kati 1, Kati 3.
+
+On Kati 0 (ground): Blue Hall, a main event hall for 220 people; Orange Hall, an event hall for 160; the Main Entrance with a reception/box office; the central Atrium and staircase as an informal gathering space for 120; the North Foyer for 90 used for catering and registration; and four radial shop units off the ring — iCYS Lab for 30, BAna's Cafe for 40, Artisan Shop for 20, and the USA Corner reading room for 24.
+
+On Kati -1 (basement): Green Hall, an event hall for 120; Yellow Hall, a breakout hall for 90; Club Pyramid, a performance/night hall for 180; the Lower Foyer for 70; a Central Store room for equipment; and a Technical Plant room (restricted).
+
+On Kati 1 (first floor): four TUTO startup studios — Studio A for 16, Studio B for 16, Studio C for 12, Studio D for 12 — and a Meeting Room for 20.
+
+On Kati 3 (top floor): the Panorama Hall, a hall for 140 with a stage, and the Skybar terrace for 50.`;
 
 export function Onboarding({ onComplete, onSkip }: { onComplete: () => void; onSkip?: () => void }) {
   const { activeTenant } = useAuth();
@@ -78,7 +89,7 @@ export function Onboarding({ onComplete, onSkip }: { onComplete: () => void; onS
               fontFamily: 'var(--font-sans)', fontSize: 'var(--text-md)', color: 'var(--text-strong)', resize: 'vertical', boxSizing: 'border-box', outline: 'none',
             }} />
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 14 }}>
-              <button onClick={() => setDescription(EXAMPLE)} style={{ background: 'none', border: 'none', color: 'var(--tenant-accent)', cursor: 'pointer', fontSize: 'var(--text-sm)', fontWeight: 600, padding: 0 }}>Use the example</button>
+              <button onClick={() => setDescription(PYRAMID_EXAMPLE)} style={{ background: 'none', border: 'none', color: 'var(--tenant-accent)', cursor: 'pointer', fontSize: 'var(--text-sm)', fontWeight: 600, padding: 0 }}>Use the Pyramid example</button>
               <Button onClick={analyze} disabled={busy}>{busy ? 'Analyzing…' : 'Analyze with AI'}</Button>
             </div>
           </Card>

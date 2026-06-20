@@ -15,6 +15,7 @@ import {
   warehouseSchema,
   productSchema,
   stockSetSchema,
+  stockTransferSchema,
   floorSchema,
   roomSchema,
   shiftSchema,
@@ -262,6 +263,42 @@ export async function workspaceRoutes(app: FastifyInstance) {
     });
   });
 
+  // Move stock of a product between warehouses (atomic). Guarded by FREE stock at the
+  // source so committed (reserved) items can't be moved away. Recorded in the audit log.
+  app.post<{ Params: { id: string } }>('/products/:id/transfer', { onRequest: app.requireRole('owner', 'admin', 'ops') }, async (req) => {
+    const b = stockTransferSchema.parse(req.body);
+    return withTenant(req.ctx, async (tx) => {
+      const avail = await availabilityByType(tx);
+      const product = avail.find((p) => p.assetTypeId === req.params.id);
+      if (!product) throw new HttpError(404, 'Product not found');
+      const src = product.byWarehouse.find((w) => w.warehouseId === b.fromWarehouseId);
+      if (!src) throw new HttpError(400, 'No stock for this product in the source warehouse');
+      if (src.free < b.qty) throw new HttpError(409, `Only ${src.free} ${product.name} free in ${src.warehouseName} — can't move ${b.qty}`);
+
+      // Decrement source.
+      const [srcRow] = await tx.select().from(schema.stock).where(
+        and(eq(schema.stock.assetTypeId, req.params.id), eq(schema.stock.warehouseId, b.fromWarehouseId)),
+      );
+      await tx.update(schema.stock).set({ qty: srcRow.qty - b.qty, updatedAt: new Date() }).where(eq(schema.stock.id, srcRow.id));
+
+      // Upsert + increment destination.
+      const [dstRow] = await tx.select().from(schema.stock).where(
+        and(eq(schema.stock.assetTypeId, req.params.id), eq(schema.stock.warehouseId, b.toWarehouseId)),
+      );
+      if (dstRow) {
+        await tx.update(schema.stock).set({ qty: dstRow.qty + b.qty, updatedAt: new Date() }).where(eq(schema.stock.id, dstRow.id));
+      } else {
+        await tx.insert(schema.stock).values({ tenantId: req.ctx.tenantId!, assetTypeId: req.params.id, warehouseId: b.toWarehouseId, qty: b.qty });
+      }
+
+      await audit(tx, {
+        tenantId: req.ctx.tenantId!, actorId: req.ctx.userId, action: 'stock.transfer', entity: 'asset_type', entityId: req.params.id,
+        after: { qty: b.qty, from: src.warehouseName, to: product.byWarehouse.find((w) => w.warehouseId === b.toWarehouseId)?.warehouseName ?? b.toWarehouseId },
+      });
+      return { ok: true, moved: b.qty };
+    });
+  });
+
   app.get<{ Querystring: { from?: string; to?: string } }>(
     '/availability',
     { onRequest: app.requireTenant },
@@ -324,9 +361,11 @@ export async function workspaceRoutes(app: FastifyInstance) {
         .select({
           id: schema.reservation.id, qty: schema.reservation.qty, status: schema.reservation.status,
           startsAt: schema.reservation.startsAt, endsAt: schema.reservation.endsAt, typeName: schema.assetType.name,
+          warehouseId: schema.reservation.warehouseId, warehouseName: schema.warehouse.name,
         })
         .from(schema.reservation)
         .leftJoin(schema.assetType, eq(schema.reservation.resourceId, schema.assetType.id))
+        .leftJoin(schema.warehouse, eq(schema.reservation.warehouseId, schema.warehouse.id))
         .where(eq(schema.reservation.eventId, ev.id));
       const recorded = await tx.select().from(schema.conflict).where(eq(schema.conflict.eventId, ev.id));
       const detected = (await detectConflicts(tx)).filter((c) => c.eventIds.includes(ev.id));
@@ -408,7 +447,11 @@ export async function workspaceRoutes(app: FastifyInstance) {
         .where(inArray(schema.event.status, ['proposal', 'approved', 'scheduled', 'setup', 'live']))
         .orderBy(schema.event.startsAt);
 
-      const inventory = await availabilityByType(tx);
+      // Mission Control inventory reflects availability for TODAY (reservations overlapping
+      // the current day), not the all-time net.
+      const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
+      const dayEnd = new Date(dayStart.getTime() + 24 * 3.6e6);
+      const inventory = await availabilityByType(tx, { from: dayStart, to: dayEnd });
       const [openConflicts] = await tx
         .select({ n: sql<number>`count(*)::int` })
         .from(schema.conflict)
@@ -489,7 +532,23 @@ export async function workspaceRoutes(app: FastifyInstance) {
   /* ---- Audit log (read) ---- */
   app.get('/audit', { onRequest: app.requireRole('owner', 'admin') }, (req) =>
     withTenant(req.ctx, (tx) =>
-      tx.select().from(schema.auditLog).orderBy(desc(schema.auditLog.at)).limit(100),
+      tx
+        .select({
+          id: schema.auditLog.id,
+          actorId: schema.auditLog.actorId,
+          actorName: schema.user.name,
+          actorEmail: schema.user.email,
+          action: schema.auditLog.action,
+          entity: schema.auditLog.entity,
+          entityId: schema.auditLog.entityId,
+          before: schema.auditLog.before,
+          after: schema.auditLog.after,
+          at: schema.auditLog.at,
+        })
+        .from(schema.auditLog)
+        .leftJoin(schema.user, eq(schema.auditLog.actorId, schema.user.id))
+        .orderBy(desc(schema.auditLog.at))
+        .limit(100),
     ),
   );
 
@@ -569,6 +628,38 @@ export async function workspaceRoutes(app: FastifyInstance) {
     return result;
   });
 
+  /* ---- Edit an event (only while pending: inquiry / review / proposal) ---- */
+  const editEventSchema = z.object({
+    name: z.string().min(1).max(200).optional(),
+    type: z.string().nullable().optional(),
+    attendees: z.number().int().nonnegative().optional(),
+    spaceId: z.string().uuid().nullable().optional(),
+    startsAt: z.string().datetime().nullable().optional(),
+    endsAt: z.string().datetime().nullable().optional(),
+  });
+  const PENDING_STATUSES = ['inquiry', 'review', 'proposal'];
+  app.patch<{ Params: { id: string } }>('/events/:id', { onRequest: [app.requireTenant, app.requireWrite] }, async (req) => {
+    const b = editEventSchema.parse(req.body);
+    const result = await withTenant(req.ctx, async (tx) => {
+      const [ev] = await tx.select().from(schema.event).where(eq(schema.event.id, req.params.id));
+      if (!ev) throw new HttpError(404, 'Event not found');
+      if (!PENDING_STATUSES.includes(ev.status)) throw new HttpError(409, 'This event can only be edited while pending');
+      const [updated] = await tx.update(schema.event).set({
+        ...(b.name !== undefined ? { name: b.name } : {}),
+        ...(b.type !== undefined ? { type: b.type } : {}),
+        ...(b.attendees !== undefined ? { attendees: b.attendees } : {}),
+        ...(b.spaceId !== undefined ? { spaceId: b.spaceId } : {}),
+        ...(b.startsAt !== undefined ? { startsAt: b.startsAt ? new Date(b.startsAt) : null } : {}),
+        ...(b.endsAt !== undefined ? { endsAt: b.endsAt ? new Date(b.endsAt) : null } : {}),
+        updatedAt: new Date(),
+      }).where(eq(schema.event.id, req.params.id)).returning();
+      await audit(tx, { tenantId: req.ctx.tenantId!, actorId: req.ctx.userId, action: 'event.update', entity: 'event', entityId: ev.id, after: b });
+      return updated;
+    });
+    emitToTenant(req.ctx.tenantId!, REALTIME_EVENTS.eventChanged, { id: result.id, status: result.status });
+    return result;
+  });
+
   /* ---- Generate a quote for an event ---- */
   app.post<{ Params: { id: string } }>(
     '/events/:id/quote',
@@ -606,9 +697,14 @@ export async function workspaceRoutes(app: FastifyInstance) {
 
   /* ---- Reserve assets for an event (atomic, availability-checked) ---- */
   const reserveSchema = z.object({
-    items: z.array(z.object({ assetTypeId: z.string().uuid(), qty: z.number().int().positive() })).min(1),
+    // warehouseId is optional: when given, draw the whole qty from that warehouse;
+    // otherwise auto-allocate across warehouses (fullest first).
+    items: z.array(z.object({ assetTypeId: z.string().uuid(), qty: z.number().int().positive(), warehouseId: z.string().uuid().optional() })).min(1),
     startsAt: z.string().datetime().optional(),
     endsAt: z.string().datetime().optional(),
+    // When true, reserve even if stock is short (overbook). The shortfall lands on the
+    // fullest warehouse so it surfaces as a conflict instead of blocking the event.
+    allowOverbook: z.boolean().optional(),
   });
   app.post<{ Params: { id: string } }>(
     '/events/:id/reserve',
@@ -621,23 +717,41 @@ export async function workspaceRoutes(app: FastifyInstance) {
         const from = body.startsAt ? new Date(body.startsAt) : ev.startsAt ?? new Date();
         const to = body.endsAt ? new Date(body.endsAt) : ev.endsAt ?? new Date(from.getTime() + 8 * 3.6e6);
 
+        const overbook = body.allowOverbook === true;
         const avail = await availabilityByType(tx, { from, to });
+        // Build per-warehouse allocations so each reservation records its source warehouse.
+        const rows: { tenantId: string; eventId: string; resourceType: 'asset'; resourceId: string; warehouseId: string | null; qty: number; startsAt: Date; endsAt: Date; status: 'held' }[] = [];
         for (const item of body.items) {
           const a = avail.find((x) => x.assetTypeId === item.assetTypeId);
           if (!a) throw new HttpError(400, 'Unknown asset type');
-          if (a.available < item.qty) {
-            throw new HttpError(409, `Only ${a.available} ${a.name} available — needs ${item.qty}`);
+          if (item.warehouseId) {
+            // Draw the whole qty from the chosen warehouse.
+            const w = a.byWarehouse.find((x) => x.warehouseId === item.warehouseId);
+            if ((!w || w.free < item.qty) && !overbook) {
+              throw new HttpError(409, `Only ${w?.free ?? 0} ${a.name} free in ${w?.warehouseName ?? 'that warehouse'} — needs ${item.qty}`);
+            }
+            rows.push({ tenantId: req.ctx.tenantId!, eventId: ev.id, resourceType: 'asset', resourceId: item.assetTypeId, warehouseId: item.warehouseId, qty: item.qty, startsAt: from, endsAt: to, status: 'held' });
+          } else {
+            // Auto-allocate greedily from the warehouses with the most free stock.
+            if (a.available < item.qty && !overbook) throw new HttpError(409, `Only ${a.available} ${a.name} available — needs ${item.qty}`);
+            let need = item.qty;
+            const sorted = [...a.byWarehouse].sort((x, y) => y.free - x.free);
+            for (const w of sorted) {
+              if (need <= 0) break;
+              const take = Math.min(need, w.free);
+              if (take <= 0) continue;
+              rows.push({ tenantId: req.ctx.tenantId!, eventId: ev.id, resourceType: 'asset', resourceId: item.assetTypeId, warehouseId: w.warehouseId, qty: take, startsAt: from, endsAt: to, status: 'held' });
+              need -= take;
+            }
+            if (need > 0) {
+              if (!overbook) throw new HttpError(409, `Only ${a.available} ${a.name} free across warehouses — needs ${item.qty}`);
+              // Overbook: put the shortfall on the fullest warehouse (or unassigned if none).
+              const fullest = [...a.byWarehouse].sort((x, y) => y.qty - x.qty)[0];
+              rows.push({ tenantId: req.ctx.tenantId!, eventId: ev.id, resourceType: 'asset', resourceId: item.assetTypeId, warehouseId: fullest?.warehouseId ?? null, qty: need, startsAt: from, endsAt: to, status: 'held' });
+            }
           }
         }
-        const reservations = await tx
-          .insert(schema.reservation)
-          .values(
-            body.items.map((item) => ({
-              tenantId: req.ctx.tenantId!, eventId: ev.id, resourceType: 'asset' as const,
-              resourceId: item.assetTypeId, qty: item.qty, startsAt: from, endsAt: to, status: 'held' as const,
-            })),
-          )
-          .returning();
+        const reservations = await tx.insert(schema.reservation).values(rows).returning();
         await audit(tx, {
           tenantId: req.ctx.tenantId!, actorId: req.ctx.userId, action: 'reservation.create',
           entity: 'event', entityId: ev.id, after: { items: body.items },
@@ -910,9 +1024,18 @@ export async function workspaceRoutes(app: FastifyInstance) {
 
   /* ---- Offers / invoices: mark a quote sent (offer) or accepted (invoice) ---- */
   app.patch<{ Params: { id: string } }>('/quotes/:id', { onRequest: app.requireRole('owner', 'admin', 'ops') }, async (req) => {
-    const { status } = z.object({ status: z.enum(['draft', 'sent', 'accepted', 'rejected']) }).parse(req.body);
+    // status moves the offer through draft → sent → accepted; total is an optional
+    // negotiated-offer override (e.g. a discount the venue agrees with the client).
+    const { status, total } = z.object({
+      status: z.enum(['draft', 'sent', 'accepted', 'rejected']).optional(),
+      total: z.number().nonnegative().optional(),
+    }).parse(req.body);
     return withTenant(req.ctx, async (tx) => {
-      const [updated] = await tx.update(schema.quote).set({ status, updatedAt: new Date() }).where(eq(schema.quote.id, req.params.id)).returning();
+      const [updated] = await tx.update(schema.quote).set({
+        ...(status !== undefined ? { status } : {}),
+        ...(total !== undefined ? { total: String(total) } : {}),
+        updatedAt: new Date(),
+      }).where(eq(schema.quote.id, req.params.id)).returning();
       if (!updated) throw new HttpError(404, 'Quote not found');
       // Email the client when an offer is sent (best-effort; simulated without a key).
       if (status === 'sent' && updated.eventId) {
@@ -1079,7 +1202,9 @@ export async function workspaceRoutes(app: FastifyInstance) {
           currency: schema.quote.currency,
           status: schema.quote.status,
           createdAt: schema.quote.createdAt,
+          updatedAt: schema.quote.updatedAt,
           eventName: schema.event.name,
+          eventDate: schema.event.startsAt,
         })
         .from(schema.quote)
         .leftJoin(schema.event, eq(schema.quote.eventId, schema.event.id))

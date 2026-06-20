@@ -4,9 +4,10 @@
  * API. Mirrors ui_kits/backstage/IntakeScreen.jsx, wired to live endpoints.
  */
 import { useState } from 'react';
-import { api } from '../lib/api';
+import { api, ApiError } from '../lib/api';
 import { useAuth } from '../auth/AuthContext';
-import { Button, Card, Badge, Field } from '../components/ui';
+import { Button, Card, Badge, Field, MiniButton } from '../components/ui';
+import { Copilot } from './Copilot';
 
 interface Parsed { type?: string; attendees?: number; date?: string; durationHours?: number; equipment?: string[] }
 interface SpaceMatch { spaceId: string; name: string; color: string | null; capacity: number; match: number; fits: boolean }
@@ -45,10 +46,11 @@ export function Intake() {
   const [quote, setQuote] = useState<{ lines: QuoteLine[]; total: number } | null>(null);
   const [reserved, setReserved] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [overbookMsg, setOverbookMsg] = useState<string | null>(null); // 409 → confirm overbook
 
   const reset = () => {
     setRequestId(null); setParsed(null); setMatches([]); setPicked(null);
-    setEventId(null); setQuote(null); setReserved(false); setError(null);
+    setEventId(null); setQuote(null); setReserved(false); setError(null); setOverbookMsg(null);
   };
 
   const parse = async () => {
@@ -86,7 +88,7 @@ export function Intake() {
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
 
-  const approveReserve = async () => {
+  const reserveAssets = async (allowOverbook: boolean) => {
     if (!eventId || !parsed) return;
     setBusy(true); setError(null);
     try {
@@ -99,10 +101,15 @@ export function Intake() {
       if (audio) items.push({ assetTypeId: audio.assetTypeId, qty: 3 });
       if (video) items.push({ assetTypeId: video.assetTypeId, qty: 1 });
       const { startsAt, endsAt } = toDates(parsed);
-      await api(`/events/${eventId}/reserve`, { method: 'POST', body: JSON.stringify({ items, startsAt, endsAt }) });
-      setReserved(true);
-    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+      await api(`/events/${eventId}/reserve`, { method: 'POST', body: JSON.stringify({ items, startsAt, endsAt, allowOverbook }) });
+      setReserved(true); setOverbookMsg(null);
+    } catch (e) {
+      // Not enough stock → don't block the event; offer to overbook.
+      if (!allowOverbook && e instanceof ApiError && e.status === 409) setOverbookMsg(e.message);
+      else setError(e instanceof ApiError ? e.message : (e as Error).message);
+    } finally { setBusy(false); }
   };
+  const approveReserve = () => reserveAssets(false);
 
   const StepHead = ({ n, title, active }: { n: number; title: string; active: boolean }) => (
     <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12, opacity: active ? 1 : 0.4 }}>
@@ -114,6 +121,16 @@ export function Intake() {
   return (
     <div style={{ maxWidth: 880, display: 'flex', flexDirection: 'column', gap: 22 }}>
       {error && <div style={{ color: 'var(--status-conflict)', background: 'var(--status-conflict-soft)', padding: '10px 14px', borderRadius: 'var(--radius-sm)' }}>{error}</div>}
+
+      {/* Ask the copilot — grounded Q&A while you scope the request */}
+      <div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+          <span style={{ width: 28, height: 28, borderRadius: 999, display: 'grid', placeItems: 'center', background: 'var(--tenant-accent)', color: 'var(--text-on-accent)', fontWeight: 700 }}>✦</span>
+          <span style={{ fontFamily: 'var(--font-display)', fontSize: 'var(--text-lg)', fontWeight: 600, color: 'var(--text-strong)' }}>Ask the copilot</span>
+          <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>Check capacity, availability or conflicts before you scope the request.</span>
+        </div>
+        <Copilot />
+      </div>
 
       {/* Step 1 */}
       <div>
@@ -213,6 +230,22 @@ export function Intake() {
                 <Button full onClick={approveReserve} disabled={busy}>{busy ? 'Reserving…' : 'Approve & reserve'}</Button>
               )}
             </Card>
+          </div>
+        </div>
+      )}
+
+      {/* Overbook confirmation — short on stock, but the event is already created */}
+      {overbookMsg && (
+        <div onClick={() => setOverbookMsg(null)} style={{ position: 'fixed', inset: 0, zIndex: 100, background: 'rgba(17,17,17,0.45)', display: 'grid', placeItems: 'center', padding: 24 }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ width: 440, background: 'var(--surface-card)', borderRadius: 'var(--radius-md)', boxShadow: 'var(--shadow-popover)', padding: 22 }}>
+            <div style={{ fontFamily: 'var(--font-display)', fontWeight: 700, fontSize: 'var(--text-lg)', color: 'var(--text-strong)' }}>Not enough stock</div>
+            <p style={{ fontSize: 'var(--text-sm)', color: 'var(--text-body)', lineHeight: 1.5, margin: '8px 0 18px' }}>
+              {overbookMsg}. The event is already created — you can reserve anyway (overbook) and resolve it later, or cancel and adjust inventory first.
+            </p>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+              <MiniButton onClick={() => setOverbookMsg(null)}>Cancel</MiniButton>
+              <Button onClick={() => reserveAssets(true)} disabled={busy}>Reserve anyway</Button>
+            </div>
           </div>
         </div>
       )}

@@ -323,6 +323,9 @@ export const reservation = pgTable(
     eventId: uuid('event_id').notNull().references(() => event.id, { onDelete: 'cascade' }),
     resourceType: resourceTypeEnum('resource_type').notNull(),
     resourceId: uuid('resource_id').notNull(),
+    // Which warehouse the qty is drawn from (for asset reservations). Null = unallocated
+    // / legacy. set null on warehouse delete so history survives.
+    warehouseId: uuid('warehouse_id').references(() => warehouse.id, { onDelete: 'set null' }),
     qty: integer('qty').notNull().default(1),
     startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
     endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),

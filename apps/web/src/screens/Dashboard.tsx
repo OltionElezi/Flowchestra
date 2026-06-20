@@ -100,8 +100,11 @@ export function Dashboard({ socket }: { socket: Socket | null }) {
         </Card>
 
         <Card style={{ padding: 0, overflow: 'hidden' }}>
-          <div style={{ padding: '14px 18px', borderBottom: '1px solid var(--border-subtle)', fontFamily: 'var(--font-display)', fontWeight: 600, color: 'var(--text-strong)' }}>
-            Inventory
+          <div style={{ padding: '14px 18px', borderBottom: '1px solid var(--border-subtle)', display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
+            <span style={{ fontFamily: 'var(--font-display)', fontWeight: 600, color: 'var(--text-strong)' }}>Inventory</span>
+            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-2xs)', color: 'var(--text-muted)' }}>
+              {new Date().toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short' })}
+            </span>
           </div>
           {data.inventory.map((i) => (
             <div key={i.assetTypeId} style={{ padding: '12px 18px', borderBottom: '1px solid var(--border-subtle)' }}>

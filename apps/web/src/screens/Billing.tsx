@@ -7,7 +7,7 @@ import { api, downloadFile } from '../lib/api';
 import { useAuth } from '../auth/AuthContext';
 import { Card, Badge, StatusPill, SectionTitle, MiniButton } from '../components/ui';
 
-interface Quote { id: string; total: string; currency: string; status: string; createdAt: string; eventName: string | null }
+interface Quote { id: string; total: string; currency: string; status: string; createdAt: string; updatedAt: string; eventName: string | null; eventDate: string | null }
 
 const head: React.CSSProperties = {
   fontSize: 'var(--text-2xs)', textTransform: 'uppercase', letterSpacing: 'var(--tracking-label)',
@@ -25,6 +25,8 @@ export function Billing() {
   const money = (n: number) =>
     new Intl.NumberFormat('en-GB', { style: 'currency', currency: activeTenant?.currency ?? 'EUR', maximumFractionDigits: 0 }).format(n);
   const fmtDate = (s: string) => new Date(s).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  // Invoice date = when it became an invoice (accepted); offers/drafts show the issue date.
+  const invoiceDate = (q: Quote) => fmtDate(q.status === 'accepted' ? q.updatedAt : q.createdAt);
   const setStatus = (id: string, status: string) => api(`/quotes/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) }).then(quotes.reload).catch(() => {});
 
   const usage = [
@@ -83,14 +85,15 @@ export function Billing() {
           <SectionTitle>Offers & invoices</SectionTitle>
           <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>{quotes.data?.length ?? 0} total</span>
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px 100px 100px 220px', gap: 12, padding: '11px 18px', background: 'var(--surface-sunken)', borderBottom: '1px solid var(--border-subtle)' }}>
-          {['Event', 'Date', 'Amount', 'Status', 'Actions'].map((h) => <span key={h} style={head}>{h}</span>)}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px 110px 100px 100px 220px', gap: 12, padding: '11px 18px', background: 'var(--surface-sunken)', borderBottom: '1px solid var(--border-subtle)' }}>
+          {['Event', 'Event date', 'Invoice date', 'Amount', 'Status', 'Actions'].map((h) => <span key={h} style={head}>{h}</span>)}
         </div>
         {quotes.loading && <div style={{ padding: 18, color: 'var(--text-muted)' }}>Loading…</div>}
         {(quotes.data ?? []).map((q, i) => (
-          <div key={q.id} style={{ display: 'grid', gridTemplateColumns: '1fr 110px 100px 100px 220px', gap: 12, alignItems: 'center', padding: '13px 18px', borderTop: i ? '1px solid var(--border-subtle)' : 'none' }}>
+          <div key={q.id} style={{ display: 'grid', gridTemplateColumns: '1fr 110px 110px 100px 100px 220px', gap: 12, alignItems: 'center', padding: '13px 18px', borderTop: i ? '1px solid var(--border-subtle)' : 'none' }}>
             <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-strong)', fontWeight: 600 }}>{q.eventName ?? 'Event'}</span>
-            <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-body)' }}>{fmtDate(q.createdAt)}</span>
+            <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-body)' }}>{q.eventDate ? fmtDate(q.eventDate) : '—'}</span>
+            <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-body)' }}>{invoiceDate(q)}</span>
             <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', color: 'var(--text-strong)' }}>{money(Number(q.total))}</span>
             <StatusPill status={q.status === 'accepted' ? 'available' : q.status === 'sent' ? 'pending' : q.status === 'rejected' ? 'conflict' : 'reserved'} />
             <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>

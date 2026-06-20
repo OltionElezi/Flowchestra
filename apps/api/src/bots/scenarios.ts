@@ -27,7 +27,7 @@ export async function makeBots(): Promise<Bots> {
   return { admin, tenantId };
 }
 
-interface Product { assetTypeId: string; name: string; total: number; available: number; byWarehouse: { warehouseName: string; qty: number }[] }
+interface Product { assetTypeId: string; name: string; total: number; available: number; byWarehouse: { warehouseId: string; warehouseName: string; qty: number; reserved: number; free: number }[] }
 
 /** Seed a building with 2 warehouses, a Chairs product (200+30), a floor + priced room. */
 async function provisionBuilding(b: Bot) {
@@ -83,6 +83,19 @@ export function buildScenarios(bots: Bots): Scenario[] {
     S('Auth', 'protected route without token → 401', async () => {
       assertStatus(await new Bot('t').get('/inventory'), 401, 'no token');
     }),
+    S('Auth', 'login is case-insensitive on email', async () => {
+      const b = new Bot('t'); const e = `Case+${uniq()}@Flowchestra.TEST`;
+      await b.registerBuilding(`Case ${uniq()}`, e, PASS);
+      const r = await new Bot('t').post('/auth/login', { email: e.toUpperCase(), password: PASS });
+      assertStatus(r, 200, 'login with differently-cased email');
+    }),
+    S('Auth', 'reset-password then login with the new password', async () => {
+      const b = new Bot('t'); const e = email();
+      await b.registerBuilding(`Reset ${uniq()}`, e, PASS);
+      assertStatus(await new Bot('t').post('/auth/reset-password', { email: e, password: 'brandnew123' }), 200, 'reset');
+      assertStatus(await new Bot('t').post('/auth/login', { email: e, password: 'brandnew123' }), 200, 'login with new password');
+      assertStatus(await new Bot('t').post('/auth/login', { email: e, password: PASS }), 401, 'old password no longer works');
+    }),
 
     /* ---------------- Tenant isolation (RLS) ---------------- */
     S('Isolation', 'a building cannot see another building\'s data', async () => {
@@ -125,6 +138,45 @@ export function buildScenarios(bots: Bots): Scenario[] {
       const ev = await b.post<{ id: string }>('/events', { name: 'Ev', attendees: 50, spaceId: room.id, startsAt: '2026-10-15T09:00:00.000Z', endsAt: '2026-10-15T17:00:00.000Z' });
       assertStatus(await b.post(`/events/${ev.body.id}/reserve`, { items: [{ assetTypeId: chairs.id, qty: 9999 }] }), 409, 'oversell prevented');
     }),
+    S('Inventory', 'overbook (allowOverbook) reserves past stock', async () => {
+      const b = new Bot('ob'); await b.registerBuilding(`Ob ${uniq()}`, email(), PASS);
+      const { chairs, room } = await provisionBuilding(b); // 230 total
+      const ev = await b.post<{ id: string }>('/events', { name: 'Big', attendees: 400, spaceId: room.id, startsAt: '2026-10-15T09:00:00.000Z', endsAt: '2026-10-15T17:00:00.000Z' });
+      assertStatus(await b.post(`/events/${ev.body.id}/reserve`, { items: [{ assetTypeId: chairs.id, qty: 300 }] }), 409, 'blocked without flag');
+      assertStatus(await b.post(`/events/${ev.body.id}/reserve`, { items: [{ assetTypeId: chairs.id, qty: 300 }], allowOverbook: true }), 200, 'overbook allowed');
+      const detail = await b.get<{ reservations: { qty: number }[] }>(`/events/${ev.body.id}`);
+      assertEq(detail.body.reservations.reduce((s, r) => s + r.qty, 0), 300, 'all 300 reserved (overbooked)');
+    }),
+    S('Inventory', 'transfer stock between warehouses (free-guarded)', async () => {
+      const b = new Bot('tr'); await b.registerBuilding(`Tr ${uniq()}`, email(), PASS);
+      const { chairs, tirane, elbasan } = await provisionBuilding(b); // Tirane 200, Elbasan 30
+      // Move 50 chairs Tirane → Elbasan.
+      assertStatus(await b.post(`/products/${chairs.id}/transfer`, { fromWarehouseId: tirane.id, toWarehouseId: elbasan.id, qty: 50 }), 200, 'transfer 50');
+      const row = (await b.get<{ types: Product[] }>('/inventory')).body.types.find((t) => t.assetTypeId === chairs.id)!;
+      assertEq(row.byWarehouse.find((w) => w.warehouseId === tirane.id)!.qty, 150, 'Tirane 200-50=150');
+      assertEq(row.byWarehouse.find((w) => w.warehouseId === elbasan.id)!.qty, 80, 'Elbasan 30+50=80');
+      assertEq(row.total, 230, 'total unchanged by transfer');
+      // Can't move more than free.
+      assertStatus(await b.post(`/products/${chairs.id}/transfer`, { fromWarehouseId: elbasan.id, toWarehouseId: tirane.id, qty: 9999 }), 409, 'over free');
+      // Same warehouse rejected.
+      assertStatus(await b.post(`/products/${chairs.id}/transfer`, { fromWarehouseId: tirane.id, toWarehouseId: tirane.id, qty: 1 }), 422, 'same warehouse');
+    }),
+    S('Inventory', 'per-warehouse free + auto-allocation across warehouses', async () => {
+      const b = new Bot('wh'); await b.registerBuilding(`WH ${uniq()}`, email(), PASS);
+      const { chairs, tirane, elbasan, room } = await provisionBuilding(b); // Tirane 200, Elbasan 30
+      const ev = await b.post<{ id: string }>('/events', { name: 'Ev', attendees: 50, spaceId: room.id, startsAt: '2026-10-15T09:00:00.000Z', endsAt: '2026-10-15T17:00:00.000Z' });
+      // 210 needed → fullest-first: 200 from Tirane + 10 from Elbasan.
+      assertStatus(await b.post(`/events/${ev.body.id}/reserve`, { items: [{ assetTypeId: chairs.id, qty: 210 }] }), 200, 'auto-allocate 210');
+      const row = (await b.get<{ types: Product[] }>('/inventory')).body.types.find((t) => t.assetTypeId === chairs.id)!;
+      assertEq(row.byWarehouse.find((w) => w.warehouseId === tirane.id)!.free, 0, 'Tirane drained to 0 free');
+      assertEq(row.byWarehouse.find((w) => w.warehouseId === elbasan.id)!.free, 20, 'Elbasan 30 - 10 = 20 free');
+      // Reservation rows record their source warehouse.
+      const detail = await b.get<{ reservations: { warehouseName: string | null; qty: number }[] }>(`/events/${ev.body.id}`);
+      assert(detail.body.reservations.some((r) => r.warehouseName === 'Magazina Tirane'), 'reservation tagged to Tirane');
+      // Explicit warehouse beyond its free → 409; within free → ok.
+      assertStatus(await b.post(`/events/${ev.body.id}/reserve`, { items: [{ assetTypeId: chairs.id, qty: 25, warehouseId: elbasan.id }] }), 409, 'over Elbasan free');
+      assertStatus(await b.post(`/events/${ev.body.id}/reserve`, { items: [{ assetTypeId: chairs.id, qty: 20, warehouseId: elbasan.id }] }), 200, 'within Elbasan free');
+    }),
 
     /* ---------------- Floors / rooms / pricing ---------------- */
     S('Pricing', 'venue rate resolves room → floor → building default', async () => {
@@ -147,6 +199,20 @@ export function buildScenarios(bots: Bots): Scenario[] {
       await provisionBuilding(b);
       const r = await b.get<{ floors: { spaces: unknown[] }[]; totals: { floors: number } }>('/building');
       assert(r.body.totals.floors >= 1, 'has a floor');
+    }),
+
+    S('Operations', 'room colour + unassign from floor (floorId null)', async () => {
+      const b = new Bot('clr'); await b.registerBuilding(`Clr ${uniq()}`, email(), PASS);
+      const fl = (await b.post<{ id: string }>('/floors', { name: 'G', level: 0, capacity: 100 })).body;
+      const rm = (await b.post<{ id: string }>('/spaces', { name: 'Room X', kind: 'hall', capacity: 30, color: '#2d6fe0', floorId: fl.id })).body;
+      let spaces = (await b.get<{ id: string; color: string | null; floorId: string | null; kind: string }[]>('/spaces')).body;
+      assert(spaces.find((s) => s.id === rm.id)?.color === '#2d6fe0', 'colour stored');
+      assertStatus(await b.patch(`/spaces/${rm.id}`, { color: null }), 200, 'clear colour');
+      assertStatus(await b.patch(`/spaces/${rm.id}`, { kind: 'outdoor' }), 200, 'change type');
+      assertStatus(await b.patch(`/spaces/${rm.id}`, { floorId: null }), 200, 'unassign');
+      spaces = (await b.get<{ id: string; color: string | null; floorId: string | null; kind: string }[]>('/spaces')).body;
+      const after = spaces.find((s) => s.id === rm.id)!;
+      assert(after.floorId === null && after.color === null && after.kind === 'outdoor', 'room unassigned + colour cleared + type changed');
     }),
 
     /* ---------------- RBAC (separate buildings per role) ---------------- */
@@ -178,7 +244,25 @@ export function buildScenarios(bots: Bots): Scenario[] {
       assertStatus(await b.del(`/members/${adminRow.id}`), 409, 'last admin protected');
     }),
 
+    S('Workflow', 'audit log shows the actor who made the action', async () => {
+      const name = `Auditor ${uniq()}`;
+      const b = new Bot(name); const e = email(); await b.registerBuilding(`Aud ${uniq()}`, e, PASS);
+      const { room } = await provisionBuilding(b);
+      await b.post('/events', { name: 'Audited', attendees: 10, spaceId: room.id }); // generates audit rows
+      const log = await b.get<{ actorName: string | null; actorEmail: string | null; action: string }[]>('/audit');
+      assert(log.body.some((r) => r.actorName === name || r.actorEmail === e.toLowerCase()), 'audit entry attributed to the actor');
+    }),
+
     /* ---------------- Workflow + events ---------------- */
+    S('Workflow', 'edit event while pending, locked once approved', async () => {
+      const b = new Bot('ed'); await b.registerBuilding(`Ed ${uniq()}`, email(), PASS);
+      const { room } = await provisionBuilding(b);
+      const ev = await b.post<{ id: string }>('/events', { name: 'Conf', attendees: 80, spaceId: room.id });
+      assertEq((await b.patch<{ name: string; attendees: number }>(`/events/${ev.body.id}`, { name: 'Renamed', attendees: 120 })).body.name, 'Renamed', 'edit while pending');
+      await b.post(`/events/${ev.body.id}/transition`, { to: 'proposal' });
+      await b.post(`/events/${ev.body.id}/transition`, { to: 'approved' });
+      assertStatus(await b.patch(`/events/${ev.body.id}`, { name: 'Nope' }), 409, 'locked once approved');
+    }),
     S('Workflow', 'create → quote → reserve → tasks → transition', async () => {
       const b = new Bot('wf'); await b.registerBuilding(`Wf ${uniq()}`, email(), PASS);
       const { chairs, room } = await provisionBuilding(b);
@@ -278,6 +362,20 @@ export function buildScenarios(bots: Bots): Scenario[] {
       const q = (await b.get<{ id: string }[]>('/quotes')).body[0];
       assertEq((await b.patch<{ status: string }>(`/quotes/${q.id}`, { status: 'sent' })).body.status, 'sent', 'offer sent');
       assertEq((await b.patch<{ status: string }>(`/quotes/${q.id}`, { status: 'accepted' })).body.status, 'accepted', 'invoice accepted');
+    }),
+    S('Clients', 'offer total override on a quote', async () => {
+      const b = new Bot('cl'); await b.registerBuilding(`Cl ${uniq()}`, email(), PASS);
+      const { room } = await provisionBuilding(b);
+      const ev = await b.post<{ id: string }>('/events', { name: 'Q', attendees: 40, spaceId: room.id, startsAt: '2026-10-15T09:00:00.000Z', endsAt: '2026-10-15T17:00:00.000Z' });
+      await b.post(`/events/${ev.body.id}/quote`);
+      const q = (await b.get<{ id: string }[]>('/quotes')).body[0];
+      assertEq(Number((await b.patch<{ total: string }>(`/quotes/${q.id}`, { total: 999, status: 'sent' })).body.total), 999, 'offer total overridden');
+    }),
+    S('Clients', 'edit (PATCH) and remove (DELETE) a client', async () => {
+      const b = new Bot('cl'); await b.registerBuilding(`Cl ${uniq()}`, email(), PASS);
+      const cl = (await b.post<{ id: string }>('/clients', { name: 'Vodafone' })).body;
+      assertEq((await b.patch<{ name: string }>(`/clients/${cl.id}`, { name: 'Vodafone Albania', phone: '+355' })).body.name, 'Vodafone Albania', 'client renamed');
+      assertStatus(await b.del(`/clients/${cl.id}`), 200, 'client removed');
     }),
     S('Clients', 'quote PDF + work-order PDF generate', async () => {
       const b = new Bot('pdf'); await b.registerBuilding(`Pdf ${uniq()}`, email(), PASS);

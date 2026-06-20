@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react';
 import { useApi } from '../lib/useApi';
 import { api, ApiError, downloadFile } from '../lib/api';
 import { useAuth } from '../auth/AuthContext';
-import { Card, Button, MiniButton, Select, StatusPill, Badge, eventStatusToOperational } from '../components/ui';
+import { Card, Button, Field, MiniButton, Select, StatusPill, Badge, eventStatusToOperational } from '../components/ui';
 import type { EventStatus } from '@flowchestra/shared';
 
 interface SplitAssignment { membershipId: string; name: string; title: string }
@@ -16,15 +16,15 @@ interface ClientRow { id: string; name: string }
 
 interface Task { id: string; title: string; phase: string; team: string | null; done: boolean }
 interface QuoteLine { label: string; amount: string; kind: string }
-interface Reservation { id: string; qty: number; status: string; typeName: string | null }
+interface Reservation { id: string; qty: number; status: string; typeName: string | null; warehouseName: string | null }
 interface Detail {
   event: {
     id: string; name: string; type: string | null; status: EventStatus; attendees: number; readiness: string;
-    startsAt: string | null; endsAt: string | null; spaceName: string | null; spaceColor: string | null; spaceFloor: string | null;
+    startsAt: string | null; endsAt: string | null; spaceId: string | null; spaceName: string | null; spaceColor: string | null; spaceFloor: string | null;
     clientId: string | null; notifyAt: string | null;
   };
   tasks: Task[];
-  quote: { total: string; currency: string; status: string; lines: QuoteLine[] } | null;
+  quote: { id: string; total: string; currency: string; status: string; lines: QuoteLine[] } | null;
   reservations: Reservation[];
   conflicts: { recorded: { detail: string; suggestion: string | null }[]; detected: { kind: string; detail: string; suggestion: string }[] };
   nextActions: EventStatus[];
@@ -43,6 +43,7 @@ export function EventDetail({ id, onBack }: { id: string; onBack: () => void }) 
   const { data, loading, reload } = useApi<Detail>(`/events/${id}`);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [offer, setOffer] = useState(''); // negotiated offer amount (blank = use computed total)
   const canWrite = role === 'owner' || role === 'admin' || role === 'ops';
 
   const money = (n: number) =>
@@ -56,8 +57,27 @@ export function EventDetail({ id, onBack }: { id: string; onBack: () => void }) 
   };
   const transition = (to: EventStatus) => act(() => api(`/events/${id}/transition`, { method: 'POST', body: JSON.stringify({ to }) }), `Moved to ${STATUS_LABEL[to]}`);
   const generateQuote = () => act(() => api(`/events/${id}/quote`, { method: 'POST' }), 'Proposal generated');
+  const patchQuote = (qid: string, body: Record<string, unknown>, ok: string) => act(() => api(`/quotes/${qid}`, { method: 'PATCH', body: JSON.stringify(body) }), ok);
+  const offerBody = (extra: Record<string, unknown> = {}) => {
+    const t = offer.trim() !== '' ? Number(offer) : undefined;
+    return { ...(t !== undefined ? { total: t } : {}), ...extra };
+  };
   const toggleTask = (t: Task) => act(() => api(`/tasks/${t.id}`, { method: 'PATCH', body: JSON.stringify({ done: !t.done }) }), '');
   const remove = () => act(async () => { await api(`/events/${id}`, { method: 'DELETE' }); onBack(); }, 'Deleted');
+
+  // Edit the event (only while pending). Spaces drive the room dropdown.
+  const spaces = useApi<{ id: string; name: string }[]>('/spaces');
+  const toLocal = (iso: string | null) => { if (!iso) return ''; const d = new Date(iso); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
+  const [editEv, setEditEv] = useState<null | { name: string; type: string; attendees: string; spaceId: string; startsAt: string; endsAt: string }>(null);
+  const openEdit = () => data && setEditEv({
+    name: data.event.name, type: data.event.type ?? '', attendees: String(data.event.attendees),
+    spaceId: data.event.spaceId ?? '', startsAt: toLocal(data.event.startsAt), endsAt: toLocal(data.event.endsAt),
+  });
+  const saveEvent = () => { if (!editEv) return; act(() => api(`/events/${id}`, { method: 'PATCH', body: JSON.stringify({
+    name: editEv.name, type: editEv.type || null, attendees: Number(editEv.attendees) || 0, spaceId: editEv.spaceId || null,
+    startsAt: editEv.startsAt ? new Date(editEv.startsAt).toISOString() : null,
+    endsAt: editEv.endsAt ? new Date(editEv.endsAt).toISOString() : null,
+  }) }), 'Event updated').then(() => setEditEv(null)); };
 
   // Clients + scheduling (link a client, schedule the team email reminder).
   const clients = useApi<ClientRow[]>('/clients');
@@ -100,7 +120,12 @@ export function EventDetail({ id, onBack }: { id: string; onBack: () => void }) 
         <div style={{ height: 6, background: ev.spaceColor ?? 'var(--tenant-accent)' }} />
         <div style={{ padding: 20, display: 'flex', alignItems: 'flex-start', gap: 16, flexWrap: 'wrap' }}>
           <div style={{ flex: 1, minWidth: 240 }}>
-            <h1 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: 'var(--text-2xl)', fontWeight: 700, color: 'var(--text-strong)' }}>{ev.name}</h1>
+            <h1 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: 'var(--text-2xl)', fontWeight: 700, color: 'var(--text-strong)', display: 'flex', alignItems: 'center', gap: 10 }}>
+              {ev.name}
+              {canWrite && eventStatusToOperational(ev.status) === 'pending' && (
+                <button onClick={openEdit} title="Edit event" style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text-muted)', fontSize: 16, padding: 0 }}>✎</button>
+              )}
+            </h1>
             <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', marginTop: 8, fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>
               {ev.type && <span style={{ textTransform: 'capitalize' }}>{ev.type}</span>}
               <span>{ev.attendees} pax</span>
@@ -158,6 +183,24 @@ export function EventDetail({ id, onBack }: { id: string; onBack: () => void }) 
                 <span>Total <Badge tone="neutral">{data.quote.status}</Badge></span>
                 <span style={{ fontFamily: 'var(--font-mono)' }}>{money(Number(data.quote.total))}</span>
               </div>
+
+              {/* Offer amount + actions */}
+              {canWrite && (
+                <div style={{ marginTop: 14, borderTop: '1px solid var(--border-subtle)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <label style={{ ...head }}>Offer amount ({data.quote.currency})</label>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    <input type="number" min={0} value={offer} onChange={(e) => setOffer(e.target.value)}
+                      placeholder={String(Math.round(Number(data.quote.total)))}
+                      style={{ flex: 1, padding: '7px 10px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-default)', fontFamily: 'var(--font-mono)', fontSize: 'var(--text-sm)', outline: 'none' }} />
+                    <MiniButton disabled={busy || offer.trim() === ''} onClick={() => patchQuote(data!.quote!.id, offerBody(), 'Offer amount saved')}>Save</MiniButton>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <Button onClick={() => patchQuote(data!.quote!.id, offerBody({ status: 'sent' }), 'Offer sent to client')} disabled={busy}>Send offer</Button>
+                    {data.quote.status === 'sent' && <MiniButton onClick={() => patchQuote(data!.quote!.id, { status: 'accepted' }, 'Marked accepted')} disabled={busy}>Mark accepted</MiniButton>}
+                    <MiniButton onClick={() => downloadFile(`/quotes/${data!.quote!.id}/pdf`, `proposal-${data!.event.name}.pdf`)}>Download PDF</MiniButton>
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <div style={{ marginTop: 12 }}>
@@ -174,7 +217,10 @@ export function EventDetail({ id, onBack }: { id: string; onBack: () => void }) 
             {data.reservations.length === 0 && <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>No assets reserved yet — reserve from New Request.</div>}
             {data.reservations.map((r) => (
               <div key={r.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 0', borderBottom: '1px solid var(--border-subtle)', fontSize: 'var(--text-sm)' }}>
-                <span style={{ color: 'var(--text-strong)' }}>{r.typeName ?? 'Asset'}</span>
+                <span style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                  <span style={{ color: 'var(--text-strong)' }}>{r.typeName ?? 'Asset'}</span>
+                  <span style={{ fontSize: 'var(--text-2xs)', color: 'var(--text-muted)' }}>from {r.warehouseName ?? 'unassigned'}</span>
+                </span>
                 <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
                   <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-strong)' }}>×{r.qty}</span>
                   <StatusPill status={r.status === 'confirmed' ? 'reserved' : r.status === 'held' ? 'pending' : 'available'} />
@@ -250,6 +296,28 @@ export function EventDetail({ id, onBack }: { id: string; onBack: () => void }) 
       {canWrite && (
         <div>
           <MiniButton tone="danger" disabled={busy} onClick={remove}>Delete event</MiniButton>
+        </div>
+      )}
+
+      {/* Edit event (pending only) */}
+      {editEv && (
+        <div onClick={() => setEditEv(null)} style={{ position: 'fixed', inset: 0, zIndex: 100, background: 'rgba(17,17,17,0.45)', display: 'grid', placeItems: 'center', padding: 24 }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ width: 520, background: 'var(--surface-card)', borderRadius: 'var(--radius-md)', boxShadow: 'var(--shadow-popover)', padding: 22 }}>
+            <div style={{ fontFamily: 'var(--font-display)', fontWeight: 700, fontSize: 'var(--text-lg)', color: 'var(--text-strong)' }}>Edit event</div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginTop: 14 }}>
+              <div style={{ gridColumn: '1 / -1' }}><Field label="Event name" value={editEv.name} onChange={(v) => setEditEv({ ...editEv, name: v })} autoFocus /></div>
+              <Field label="Type" value={editEv.type} onChange={(v) => setEditEv({ ...editEv, type: v })} placeholder="conference" />
+              <Field label="Attendees" type="number" value={editEv.attendees} onChange={(v) => setEditEv({ ...editEv, attendees: v })} />
+              <Select label="Room" value={editEv.spaceId} onChange={(v) => setEditEv({ ...editEv, spaceId: v })} options={[['', 'Unassigned'], ...(spaces.data ?? []).map((s) => [s.id, s.name] as [string, string])]} />
+              <span />
+              <Field label="Starts" type="datetime-local" value={editEv.startsAt} onChange={(v) => setEditEv({ ...editEv, startsAt: v })} />
+              <Field label="Ends" type="datetime-local" value={editEv.endsAt} onChange={(v) => setEditEv({ ...editEv, endsAt: v })} />
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 18 }}>
+              <MiniButton onClick={() => setEditEv(null)}>Cancel</MiniButton>
+              <Button onClick={saveEvent} disabled={busy || !editEv.name.trim()}>Save changes</Button>
+            </div>
+          </div>
         </div>
       )}
     </div>

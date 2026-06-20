@@ -34,9 +34,9 @@ const ACCENTS = ['#2d6fe0', '#f26a1b', '#1e9e57', '#f2b807'];
 // Menu items an admin can show/hide per user (on top of role defaults). Mission Control
 // is always visible. Keep ids in sync with Console NAV.
 const TOGGLEABLE_NAV: [string, string][] = [
-  ['copilot', 'Copilot'], ['intake', 'New Request'], ['calendar', 'Calendar'], ['building', 'Building'],
+  ['intake', 'New Request'], ['calendar', 'Calendar'], ['building', 'Building'],
   ['floors', 'Floors & Rooms'], ['inventory', 'Inventory'], ['clients', 'Clients'], ['planner', 'Operations'],
-  ['tasks', 'Task Tracking'], ['shifts', 'Shifts'], ['analytics', 'Analytics'], ['billing', 'Billing'], ['audit', 'Audit Log'],
+  ['billing', 'Billing'], ['audit', 'Audit Log'],
 ];
 
 export function Settings() {

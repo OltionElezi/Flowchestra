@@ -50,6 +50,13 @@ async function tryRefresh(): Promise<boolean> {
   if (!res.ok) return false;
   const data = (await res.json()) as { access: string };
   accessToken = data.access;
+  // /auth/refresh issues an UNSCOPED token (no active tenant). Re-scope it to the last
+  // active workspace so tenant routes don't 403 with "Select a workspace first".
+  const lastTenant = typeof localStorage !== 'undefined' ? localStorage.getItem('fc_last_tenant') : null;
+  if (lastTenant) {
+    const sw = await raw(`/tenants/${lastTenant}/switch`, { method: 'POST' });
+    if (sw.ok) accessToken = ((await sw.json()) as { access: string }).access;
+  }
   return true;
 }
 

@@ -102,6 +102,12 @@ export const registerSchema = z.object({
 });
 export type RegisterInput = z.infer<typeof registerSchema>;
 
+export const resetPasswordSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(8).max(128),
+});
+export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
+
 /* ------------------------------------------------------------------ */
 /* Domain DTOs                                                         */
 /* ------------------------------------------------------------------ */
@@ -280,6 +286,13 @@ export const stockSetSchema = z.object({
   warehouseId: z.string().uuid(),
   qty: z.number().int().nonnegative(),
 });
+
+// Move stock of a product from one warehouse to another.
+export const stockTransferSchema = z.object({
+  fromWarehouseId: z.string().uuid(),
+  toWarehouseId: z.string().uuid(),
+  qty: z.number().int().positive(),
+}).refine((v) => v.fromWarehouseId !== v.toWarehouseId, { message: 'Pick two different warehouses' });
 
 /* ------------------------------------------------------------------ */
 /* Floors & rooms (with capacity + pricing)                            */

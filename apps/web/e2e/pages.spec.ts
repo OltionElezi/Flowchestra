@@ -6,8 +6,8 @@ import { registerAndSkip } from './_helpers';
  * screen is gone, and Floors & Rooms is present.
  */
 const SCREENS = [
-  'Mission Control', 'Copilot', 'New Request', 'Calendar', 'Building', 'Floors & Rooms',
-  'Inventory', 'Clients', 'Operations', 'Task Tracking', 'Shifts', 'Analytics', 'Billing', 'Audit Log', 'Settings & Team',
+  'Mission Control', 'New Request', 'Calendar', 'Building', 'Floors & Rooms',
+  'Inventory', 'Clients', 'Operations', 'Billing', 'Audit Log', 'Settings & Team',
 ];
 
 test('every admin page renders; no Platform screen', async ({ page }) => {

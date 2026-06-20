@@ -6,8 +6,8 @@ import { useApi } from '../lib/useApi';
 import { Card, Avatar, Badge } from '../components/ui';
 
 interface Entry {
-  id: string; actorId: string | null; action: string; entity: string;
-  entityId: string | null; before: unknown; after: unknown; at: string;
+  id: string; actorId: string | null; actorName: string | null; actorEmail: string | null;
+  action: string; entity: string; entityId: string | null; before: unknown; after: unknown; at: string;
 }
 
 const ENTITY_TONE: Record<string, 'blue' | 'green' | 'orange' | 'neutral'> = {
@@ -43,20 +43,24 @@ export function Audit() {
       </div>
       <Card style={{ overflow: 'hidden' }}>
         {loading && <div style={{ padding: 18, color: 'var(--text-muted)' }}>Loading…</div>}
-        {(data ?? []).map((e, i) => (
+        {(data ?? []).map((e, i) => {
+          const who = e.actorName ?? e.actorEmail ?? (e.actorId ? 'Unknown user' : 'System');
+          return (
           <div key={e.id} style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '13px 18px', borderTop: i ? '1px solid var(--border-subtle)' : 'none' }}>
-            {e.actorId ? <Avatar name="Team Member" size={30} /> : (
+            {e.actorId ? <Avatar name={who} size={30} /> : (
               <span style={{ width: 30, height: 30, borderRadius: 999, background: 'var(--concrete-900)', color: '#fff', display: 'grid', placeItems: 'center', flex: 'none' }}>⚡</span>
             )}
             <div style={{ flex: 1, minWidth: 0, fontSize: 'var(--text-md)', color: 'var(--text-body)', lineHeight: 1.4 }}>
-              <strong style={{ color: 'var(--text-strong)' }}>{e.actorId ? 'A team member' : 'System'}</strong> {describe(e)}
+              <strong style={{ color: 'var(--text-strong)' }}>{who}</strong> {describe(e)}
+              {e.actorName && e.actorEmail && <span style={{ color: 'var(--text-faint)', fontFamily: 'var(--font-mono)', fontSize: 'var(--text-2xs)' }}> · {e.actorEmail}</span>}
             </div>
             <Badge tone={ENTITY_TONE[e.entity] ?? 'neutral'}>{e.entity}</Badge>
             <span style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-2xs)', color: 'var(--text-faint)', whiteSpace: 'nowrap', width: 130, textAlign: 'right' }}>
               {new Date(e.at).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
             </span>
           </div>
-        ))}
+          );
+        })}
         {!loading && (data ?? []).length === 0 && <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)' }}>No audit entries yet.</div>}
       </Card>
     </div>

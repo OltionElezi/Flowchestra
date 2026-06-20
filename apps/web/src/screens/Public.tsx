@@ -5,6 +5,7 @@
 import { useState } from 'react';
 import { Login } from './Login';
 import { Register } from './Register';
+import { ResetPassword } from './ResetPassword';
 import { Button } from '../components/ui';
 
 const FEATURES: [string, string][] = [
@@ -24,10 +25,11 @@ const STEPS: [string, string][] = [
 ];
 
 export function Public() {
-  const [view, setView] = useState<'landing' | 'login' | 'register'>('landing');
+  const [view, setView] = useState<'landing' | 'login' | 'register' | 'reset'>('landing');
 
-  if (view === 'login') return <Login onRegister={() => setView('register')} onHome={() => setView('landing')} />;
+  if (view === 'login') return <Login onRegister={() => setView('register')} onHome={() => setView('landing')} onReset={() => setView('reset')} />;
   if (view === 'register') return <Register onLogin={() => setView('login')} onHome={() => setView('landing')} />;
+  if (view === 'reset') return <ResetPassword onLogin={() => setView('login')} onHome={() => setView('landing')} />;
 
   return (
     <div style={{ minHeight: '100vh', background: 'var(--surface-canvas)', color: 'var(--text-strong)' }}>

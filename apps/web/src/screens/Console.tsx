@@ -9,17 +9,13 @@ import { useAuth } from '../auth/AuthContext';
 import { tokens } from '../lib/api';
 import { connectSocket } from '../lib/socket';
 import { Dashboard } from './Dashboard';
-import { Copilot } from './Copilot';
 import { Intake } from './Intake';
 import { Calendar } from './Calendar';
 import { Inventory } from './Inventory';
 import { Building } from './Building';
 import { Floors } from './Floors';
 import { Planner } from './Planner';
-import { TaskTracking } from './TaskTracking';
-import { Shifts } from './Shifts';
 import { Clients } from './Clients';
-import { Analytics } from './Analytics';
 import { Billing } from './Billing';
 import { Audit } from './Audit';
 import { Settings } from './Settings';
@@ -34,7 +30,6 @@ const ALL: Role[] = ['owner', 'admin', 'ops', 'crew', 'viewer'];
 const MANAGE: Role[] = ['owner', 'admin'];
 const NAV = [
   { id: 'dashboard', label: 'Mission Control', roles: ALL },
-  { id: 'copilot', label: 'Copilot', roles: ALL },
   { id: 'intake', label: 'New Request', roles: ['owner', 'admin', 'ops'] as Role[] },
   { id: 'calendar', label: 'Calendar', roles: ALL },
   { id: 'building', label: 'Building', roles: ALL },
@@ -42,9 +37,6 @@ const NAV = [
   { id: 'inventory', label: 'Inventory', roles: ALL },
   { id: 'clients', label: 'Clients', roles: ['owner', 'admin', 'ops'] as Role[] },
   { id: 'planner', label: 'Operations', roles: ALL },
-  { id: 'tasks', label: 'Task Tracking', roles: ALL },
-  { id: 'shifts', label: 'Shifts', roles: ALL },
-  { id: 'analytics', label: 'Analytics', roles: ['owner', 'admin', 'ops', 'viewer'] as Role[] },
   { id: 'billing', label: 'Billing', roles: MANAGE },
   { id: 'audit', label: 'Audit Log', roles: MANAGE },
   { id: 'settings', label: 'Settings & Team', roles: ALL },
@@ -168,7 +160,6 @@ export function Console() {
         </header>
         <main style={{ flex: 1, overflowY: 'auto', padding: 28 }}>
           {activeScreen === 'dashboard' && <Dashboard socket={socket} />}
-          {activeScreen === 'copilot' && <Copilot />}
           {activeScreen === 'intake' && <Intake />}
           {activeScreen === 'calendar' && <Calendar />}
           {activeScreen === 'building' && <Building />}
@@ -176,9 +167,6 @@ export function Console() {
           {activeScreen === 'inventory' && <Inventory />}
           {activeScreen === 'clients' && <Clients />}
           {activeScreen === 'planner' && <Planner />}
-          {activeScreen === 'tasks' && <TaskTracking />}
-          {activeScreen === 'shifts' && <Shifts />}
-          {activeScreen === 'analytics' && <Analytics />}
           {activeScreen === 'billing' && <Billing />}
           {activeScreen === 'audit' && <Audit />}
           {activeScreen === 'settings' && <Settings />}

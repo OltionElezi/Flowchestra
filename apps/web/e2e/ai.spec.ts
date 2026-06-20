@@ -2,15 +2,15 @@ import { test, expect } from '@playwright/test';
 import { registerAndSkip } from './_helpers';
 
 /**
- * AI UX agents — the Copilot answers in the UI and remembers the conversation across a
- * full page reload (persisted per workspace); and the register flow exposes the
- * currency/timezone dropdowns.
+ * AI UX agents — the Copilot (now embedded in New Request) answers in the UI and
+ * remembers the conversation across a full page reload (persisted per workspace); and
+ * the register flow exposes the currency/timezone dropdowns.
  */
 
 test('copilot answers and remembers the conversation after a reload', async ({ page }) => {
   await registerAndSkip(page); // fresh building, in the console
-  await page.getByRole('button', { name: 'Copilot', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Copilot' })).toBeVisible();
+  await page.getByRole('button', { name: 'New Request', exact: true }).click();
+  await expect(page.getByText('Ask the copilot')).toBeVisible();
   await expect(page.getByTestId('msg-assistant')).toHaveCount(1); // greeting
 
   // Ask a question; an assistant reply appears.
@@ -22,7 +22,7 @@ test('copilot answers and remembers the conversation after a reload', async ({ p
   // Reload the whole page — session restores and the conversation is remembered.
   await page.reload();
   await expect(page.getByRole('heading', { name: 'Mission Control' })).toBeVisible({ timeout: 15000 });
-  await page.getByRole('button', { name: 'Copilot', exact: true }).click();
+  await page.getByRole('button', { name: 'New Request', exact: true }).click();
   await expect(page.getByTestId('msg-user')).toHaveCount(1); // the prior question survived
   await expect(page.getByText('How many chairs are free?')).toBeVisible();
 

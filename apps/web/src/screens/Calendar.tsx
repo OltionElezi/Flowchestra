@@ -2,7 +2,7 @@
  * Calendar — a month grid of the tenant's events, coloured by their space.
  * Mirrors ui_kits/backstage/CalendarScreen.jsx but driven by live /events.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useApi } from '../lib/useApi';
 import { Card, Select } from '../components/ui';
 import { EventDetail } from './EventDetail';
@@ -17,11 +17,12 @@ interface Space { id: string; name: string; floorId: string | null }
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 export function Calendar() {
-  const { data, loading } = useApi<Ev[]>('/events');
+  const { data, loading, reload } = useApi<Ev[]>('/events');
   const floors = useApi<Floor[]>('/floors');
   const spaces = useApi<Space[]>('/spaces');
   const allEvents = data ?? [];
   const [selected, setSelected] = useState<string | null>(null);
+  const [selectedDay, setSelectedDay] = useState<number | null>(null); // day cell → right sidebar
 
   // Calendar scope: whole building, a single floor, or a single room.
   const [scope, setScope] = useState('all'); // 'all' | `floor:<id>` | `space:<id>`
@@ -38,25 +39,9 @@ export function Calendar() {
     return true;
   });
 
-  // Default to the month with the most events (the seed clusters around Oct 2026).
-  const defaultMonth = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const e of events) {
-      if (!e.startsAt) continue;
-      const d = new Date(e.startsAt);
-      const k = `${d.getFullYear()}-${d.getMonth()}`;
-      counts.set(k, (counts.get(k) ?? 0) + 1);
-    }
-    let best = `${2026}-${9}`;
-    let max = -1;
-    for (const [k, n] of counts) if (n > max) { max = n; best = k; }
-    const [y, m] = best.split('-').map(Number);
-    return { year: y, month: m };
-  }, [data]);
-
-  const [cursor, setCursor] = useState(defaultMonth);
-  // Jump to the busiest month once data lands (then the user can navigate freely).
-  useEffect(() => { setCursor(defaultMonth); }, [defaultMonth]);
+  // Always open on the current month; the user can navigate freely from there.
+  const now = new Date();
+  const [cursor, setCursor] = useState({ year: now.getFullYear(), month: now.getMonth() });
 
   const { year, month } = cursor;
   const firstDay = new Date(year, month, 1);
@@ -83,7 +68,8 @@ export function Calendar() {
     return { year: c.year + Math.floor(m / 12), month: ((m % 12) + 12) % 12 };
   });
 
-  if (selected) return <EventDetail id={selected} onBack={() => setSelected(null)} />;
+  // Reload on return so a deleted/edited event doesn't linger with stale data.
+  if (selected) return <EventDetail id={selected} onBack={() => { setSelected(null); reload(); }} />;
 
   return (
     <div style={{ maxWidth: 'var(--content-max)' }}>
@@ -99,30 +85,75 @@ export function Calendar() {
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 8 }}>
-        {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => (
-          <div key={d} style={{ fontSize: 'var(--text-2xs)', textTransform: 'uppercase', letterSpacing: 'var(--tracking-label)', color: 'var(--text-muted)', fontWeight: 600, padding: '0 4px 4px' }}>{d}</div>
-        ))}
-        {cells.map((d, i) => (
-          <Card key={i} style={{ minHeight: 104, padding: 8, background: d ? 'var(--surface-card)' : 'transparent', border: d ? '1px solid var(--border-subtle)' : 'none', boxShadow: 'none' }}>
-            {d && (
-              <>
-                <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: 'var(--text-muted)', marginBottom: 6 }}>{d}</div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                  {(byDay.get(d) ?? []).map((e) => (
-                    <div key={e.id} onClick={() => setSelected(e.id)} title={`${e.name} · ${e.attendees} pax`} style={{
-                      borderLeft: `3px solid ${e.spaceColor ?? 'var(--concrete-400)'}`,
-                      background: 'var(--surface-sunken)', borderRadius: 'var(--radius-xs)', padding: '5px 7px', cursor: 'pointer',
-                    }}>
-                      <div style={{ fontSize: 'var(--text-2xs)', fontWeight: 600, color: 'var(--text-strong)', lineHeight: 1.2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{e.name}</div>
-                      <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-2xs)', color: 'var(--text-muted)' }}>{e.spaceName ?? '—'}</div>
+      <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start' }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7,1fr)', gap: 8 }}>
+            {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => (
+              <div key={d} style={{ fontSize: 'var(--text-2xs)', textTransform: 'uppercase', letterSpacing: 'var(--tracking-label)', color: 'var(--text-muted)', fontWeight: 600, padding: '0 4px 4px' }}>{d}</div>
+            ))}
+            {cells.map((d, i) => (
+              <div key={i} onClick={d ? () => setSelectedDay(d) : undefined} style={{
+                minHeight: 104, padding: 8, cursor: d ? 'pointer' : 'default', borderRadius: 'var(--radius-md)',
+                background: d ? 'var(--surface-card)' : 'transparent',
+                border: d ? `1px solid ${selectedDay === d ? 'var(--tenant-accent)' : 'var(--border-subtle)'}` : 'none',
+                boxShadow: selectedDay === d ? 'var(--shadow-sm)' : 'none',
+              }}>
+                {d && (
+                  <>
+                    <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)', color: selectedDay === d ? 'var(--tenant-accent-ink)' : 'var(--text-muted)', marginBottom: 6, fontWeight: selectedDay === d ? 700 : 400 }}>{d}</div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                      {(byDay.get(d) ?? []).map((e) => {
+                        const declined = e.status === 'declined' || e.status === 'cancelled';
+                        return (
+                          <div key={e.id} onClick={(ev) => { ev.stopPropagation(); setSelected(e.id); }} title={`${e.name} · ${e.attendees} pax${declined ? ` · ${e.status}` : ''}`} style={{
+                            borderLeft: `3px solid ${declined ? 'var(--status-conflict)' : e.spaceColor ?? 'var(--concrete-400)'}`,
+                            background: declined ? 'var(--status-conflict-soft)' : 'var(--surface-sunken)', borderRadius: 'var(--radius-xs)', padding: '5px 7px', cursor: 'pointer',
+                          }}>
+                            <div style={{ fontSize: 'var(--text-2xs)', fontWeight: 600, color: declined ? 'var(--status-conflict)' : 'var(--text-strong)', lineHeight: 1.2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textDecoration: declined ? 'line-through' : 'none' }}>{e.name}</div>
+                            <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-2xs)', color: declined ? 'var(--status-conflict)' : 'var(--text-muted)' }}>{declined ? e.status : e.spaceName ?? '—'}</div>
+                          </div>
+                        );
+                      })}
                     </div>
-                  ))}
-                </div>
-              </>
-            )}
-          </Card>
-        ))}
+                  </>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Right sidebar — full list of the selected day's events */}
+        {selectedDay != null && (
+          <aside style={{ width: 300, flex: 'none', position: 'sticky', top: 0 }}>
+            <Card style={{ overflow: 'hidden' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', borderBottom: '1px solid var(--border-subtle)' }}>
+                <span style={{ fontFamily: 'var(--font-display)', fontWeight: 700, color: 'var(--text-strong)' }}>{MONTHS[month]} {selectedDay}, {year}</span>
+                <button onClick={() => setSelectedDay(null)} style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text-muted)', fontSize: 18, lineHeight: 1, padding: 0 }}>×</button>
+              </div>
+              <div style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {(byDay.get(selectedDay) ?? []).length === 0 && (
+                  <div style={{ padding: 16, textAlign: 'center', color: 'var(--text-muted)', fontSize: 'var(--text-sm)' }}>No events this day.</div>
+                )}
+                {(byDay.get(selectedDay) ?? []).map((e) => {
+                  const declined = e.status === 'declined' || e.status === 'cancelled';
+                  const time = e.startsAt ? new Date(e.startsAt).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '—';
+                  return (
+                    <div key={e.id} onClick={() => setSelected(e.id)} style={{
+                      borderLeft: `4px solid ${declined ? 'var(--status-conflict)' : e.spaceColor ?? 'var(--concrete-400)'}`,
+                      background: declined ? 'var(--status-conflict-soft)' : 'var(--surface-sunken)', borderRadius: 'var(--radius-sm)', padding: '10px 12px', cursor: 'pointer',
+                    }}>
+                      <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600, color: declined ? 'var(--status-conflict)' : 'var(--text-strong)', textDecoration: declined ? 'line-through' : 'none' }}>{e.name}</div>
+                      <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-2xs)', color: 'var(--text-muted)', marginTop: 3 }}>
+                        {time} · {e.spaceName ?? 'Unassigned'} · {e.attendees} pax
+                      </div>
+                      {declined && <div style={{ fontSize: 'var(--text-2xs)', color: 'var(--status-conflict)', fontWeight: 600, marginTop: 2, textTransform: 'capitalize' }}>{e.status}</div>}
+                    </div>
+                  );
+                })}
+              </div>
+            </Card>
+          </aside>
+        )}
       </div>
     </div>
   );

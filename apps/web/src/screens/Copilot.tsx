@@ -73,7 +73,7 @@ export function Copilot() {
   const reset = () => { setMessages([GREETING]); try { localStorage.removeItem(storeKey); } catch { /* ignore */ } };
 
   return (
-    <div style={{ maxWidth: 760, height: 'calc(100vh - var(--topbar-h) - 56px)', display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <div style={{ maxWidth: 760, height: 520, display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <div style={{ fontSize: 'var(--text-2xs)', textTransform: 'uppercase', letterSpacing: 'var(--tracking-label)', color: 'var(--text-muted)', fontWeight: 600 }}>
           Operations copilot
@@ -137,7 +137,7 @@ export function Copilot() {
           <input
             value={q} onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && send(q)}
-            placeholder="Message the copilot…" autoFocus
+            placeholder="Message the copilot…"
             style={{
               flex: 1, padding: '10px 12px', borderRadius: 'var(--radius-sm)',
               border: '1px solid var(--border-default)', fontSize: 'var(--text-md)', outline: 'none',

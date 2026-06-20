@@ -12,6 +12,11 @@ import {
   copilotAskSchema,
   inviteMemberSchema,
   updateMemberSchema,
+  warehouseSchema,
+  productSchema,
+  stockSetSchema,
+  floorSchema,
+  roomSchema,
   canTransition,
   EVENT_TRANSITIONS,
   ROLE_RANK,
@@ -28,11 +33,94 @@ import { parseIntake, askCopilot } from '../services/ai.js';
 import { matchSpaces } from '../services/matching.js';
 import { buildTaskPlan } from '../services/plan.js';
 import { detectConflicts } from '../services/conflicts.js';
+import { resolveHourlyRate } from '../services/pricing.js';
 
 export async function workspaceRoutes(app: FastifyInstance) {
-  /* ---- Spaces ---- */
+  /* ---- Spaces (rooms) ---- */
   app.get('/spaces', { onRequest: app.requireTenant }, (req) =>
     withTenant(req.ctx, (tx) => tx.select().from(schema.space).orderBy(schema.space.name)),
+  );
+
+  // Create a room (admin). Links to a floor; capacity + optional hire price.
+  app.post('/spaces', { onRequest: app.requireRole('owner', 'admin') }, async (req) => {
+    const b = roomSchema.parse(req.body);
+    return withTenant(req.ctx, async (tx) => {
+      const [created] = await tx.insert(schema.space).values({
+        tenantId: req.ctx.tenantId!, name: b.name, kind: b.kind, capacity: b.capacity,
+        floorId: b.floorId ?? null, hourlyPrice: b.hourlyPrice != null ? String(b.hourlyPrice) : null,
+        color: b.color ?? null, features: b.features ?? [],
+      }).returning();
+      await audit(tx, { tenantId: req.ctx.tenantId!, actorId: req.ctx.userId, action: 'space.create', entity: 'space', entityId: created.id, after: { name: created.name } });
+      return created;
+    });
+  });
+
+  app.patch<{ Params: { id: string } }>('/spaces/:id', { onRequest: app.requireRole('owner', 'admin') }, async (req) => {
+    const b = roomSchema.partial().parse(req.body);
+    return withTenant(req.ctx, async (tx) => {
+      const [updated] = await tx.update(schema.space).set({
+        ...(b.name !== undefined ? { name: b.name } : {}),
+        ...(b.kind !== undefined ? { kind: b.kind } : {}),
+        ...(b.capacity !== undefined ? { capacity: b.capacity } : {}),
+        ...(b.floorId !== undefined ? { floorId: b.floorId } : {}),
+        ...(b.hourlyPrice !== undefined ? { hourlyPrice: b.hourlyPrice != null ? String(b.hourlyPrice) : null } : {}),
+        ...(b.color !== undefined ? { color: b.color } : {}),
+        ...(b.features !== undefined ? { features: b.features } : {}),
+        updatedAt: new Date(),
+      }).where(eq(schema.space.id, req.params.id)).returning();
+      if (!updated) throw new HttpError(404, 'Room not found');
+      return updated;
+    });
+  });
+
+  app.delete<{ Params: { id: string } }>('/spaces/:id', { onRequest: app.requireRole('owner', 'admin') }, (req) =>
+    withTenant(req.ctx, async (tx) => {
+      const [r] = await tx.delete(schema.space).where(eq(schema.space.id, req.params.id)).returning();
+      if (!r) throw new HttpError(404, 'Room not found');
+      await audit(tx, { tenantId: req.ctx.tenantId!, actorId: req.ctx.userId, action: 'space.delete', entity: 'space', entityId: r.id, before: { name: r.name } });
+      return { id: r.id, deleted: true };
+    }),
+  );
+
+  /* ---- Floors ---- */
+  app.get('/floors', { onRequest: app.requireTenant }, (req) =>
+    withTenant(req.ctx, (tx) => tx.select().from(schema.floor).orderBy(asc(schema.floor.level))),
+  );
+
+  app.post('/floors', { onRequest: app.requireRole('owner', 'admin') }, async (req) => {
+    const b = floorSchema.parse(req.body);
+    return withTenant(req.ctx, async (tx) => {
+      const [created] = await tx.insert(schema.floor).values({
+        tenantId: req.ctx.tenantId!, name: b.name, level: b.level, capacity: b.capacity,
+        hourlyPrice: b.hourlyPrice != null ? String(b.hourlyPrice) : null,
+      }).returning();
+      await audit(tx, { tenantId: req.ctx.tenantId!, actorId: req.ctx.userId, action: 'floor.create', entity: 'floor', entityId: created.id, after: { name: created.name } });
+      return created;
+    });
+  });
+
+  app.patch<{ Params: { id: string } }>('/floors/:id', { onRequest: app.requireRole('owner', 'admin') }, async (req) => {
+    const b = floorSchema.partial().parse(req.body);
+    return withTenant(req.ctx, async (tx) => {
+      const [updated] = await tx.update(schema.floor).set({
+        ...(b.name !== undefined ? { name: b.name } : {}),
+        ...(b.level !== undefined ? { level: b.level } : {}),
+        ...(b.capacity !== undefined ? { capacity: b.capacity } : {}),
+        ...(b.hourlyPrice !== undefined ? { hourlyPrice: b.hourlyPrice != null ? String(b.hourlyPrice) : null } : {}),
+        updatedAt: new Date(),
+      }).where(eq(schema.floor.id, req.params.id)).returning();
+      if (!updated) throw new HttpError(404, 'Floor not found');
+      return updated;
+    });
+  });
+
+  app.delete<{ Params: { id: string } }>('/floors/:id', { onRequest: app.requireRole('owner', 'admin') }, (req) =>
+    withTenant(req.ctx, async (tx) => {
+      const [r] = await tx.delete(schema.floor).where(eq(schema.floor.id, req.params.id)).returning();
+      if (!r) throw new HttpError(404, 'Floor not found');
+      await audit(tx, { tenantId: req.ctx.tenantId!, actorId: req.ctx.userId, action: 'floor.delete', entity: 'floor', entityId: r.id, before: { name: r.name } });
+      return { id: r.id, deleted: true };
+    }),
   );
 
   /* ---- Building view: spaces grouped by floor, with the next event per space ----
@@ -74,6 +162,98 @@ export async function workspaceRoutes(app: FastifyInstance) {
   app.get('/inventory', { onRequest: app.requireTenant }, (req) =>
     withTenant(req.ctx, async (tx) => ({ types: await availabilityByType(tx) })),
   );
+
+  /* ---- Warehouses (stock locations, e.g. Magazina Tirane) ---- */
+  app.get('/warehouses', { onRequest: app.requireTenant }, (req) =>
+    withTenant(req.ctx, (tx) => tx.select().from(schema.warehouse).orderBy(asc(schema.warehouse.name))),
+  );
+  app.post('/warehouses', { onRequest: app.requireRole('owner', 'admin') }, async (req) => {
+    const b = warehouseSchema.parse(req.body);
+    return withTenant(req.ctx, async (tx) => {
+      const [created] = await tx.insert(schema.warehouse).values({
+        tenantId: req.ctx.tenantId!, name: b.name, city: b.city ?? null, address: b.address ?? null,
+      }).returning();
+      await audit(tx, { tenantId: req.ctx.tenantId!, actorId: req.ctx.userId, action: 'warehouse.create', entity: 'warehouse', entityId: created.id, after: { name: created.name } });
+      return created;
+    });
+  });
+  app.patch<{ Params: { id: string } }>('/warehouses/:id', { onRequest: app.requireRole('owner', 'admin') }, async (req) => {
+    const b = warehouseSchema.partial().parse(req.body);
+    return withTenant(req.ctx, async (tx) => {
+      const [updated] = await tx.update(schema.warehouse).set({
+        ...(b.name !== undefined ? { name: b.name } : {}),
+        ...(b.city !== undefined ? { city: b.city } : {}),
+        ...(b.address !== undefined ? { address: b.address } : {}),
+        updatedAt: new Date(),
+      }).where(eq(schema.warehouse.id, req.params.id)).returning();
+      if (!updated) throw new HttpError(404, 'Warehouse not found');
+      return updated;
+    });
+  });
+  app.delete<{ Params: { id: string } }>('/warehouses/:id', { onRequest: app.requireRole('owner', 'admin') }, (req) =>
+    withTenant(req.ctx, async (tx) => {
+      const [r] = await tx.delete(schema.warehouse).where(eq(schema.warehouse.id, req.params.id)).returning();
+      if (!r) throw new HttpError(404, 'Warehouse not found');
+      await audit(tx, { tenantId: req.ctx.tenantId!, actorId: req.ctx.userId, action: 'warehouse.delete', entity: 'warehouse', entityId: r.id, before: { name: r.name } });
+      return { id: r.id, deleted: true };
+    }),
+  );
+
+  /* ---- Products (asset types with icon) + per-warehouse stock ---- */
+  // Products with per-warehouse stock breakdown + totals + live availability.
+  app.get('/products', { onRequest: app.requireTenant }, (req) =>
+    withTenant(req.ctx, async (tx) => ({ products: await availabilityByType(tx) })),
+  );
+  app.post('/products', { onRequest: app.requireRole('owner', 'admin') }, async (req) => {
+    const b = productSchema.parse(req.body);
+    return withTenant(req.ctx, async (tx) => {
+      const [created] = await tx.insert(schema.assetType).values({
+        tenantId: req.ctx.tenantId!, name: b.name, category: b.category, unit: b.unit, icon: b.icon ?? null,
+      }).returning();
+      await audit(tx, { tenantId: req.ctx.tenantId!, actorId: req.ctx.userId, action: 'product.create', entity: 'asset_type', entityId: created.id, after: { name: created.name } });
+      return created;
+    });
+  });
+  app.patch<{ Params: { id: string } }>('/products/:id', { onRequest: app.requireRole('owner', 'admin') }, async (req) => {
+    const b = productSchema.partial().parse(req.body);
+    return withTenant(req.ctx, async (tx) => {
+      const [updated] = await tx.update(schema.assetType).set({
+        ...(b.name !== undefined ? { name: b.name } : {}),
+        ...(b.category !== undefined ? { category: b.category } : {}),
+        ...(b.unit !== undefined ? { unit: b.unit } : {}),
+        ...(b.icon !== undefined ? { icon: b.icon } : {}),
+        updatedAt: new Date(),
+      }).where(eq(schema.assetType.id, req.params.id)).returning();
+      if (!updated) throw new HttpError(404, 'Product not found');
+      return updated;
+    });
+  });
+  app.delete<{ Params: { id: string } }>('/products/:id', { onRequest: app.requireRole('owner', 'admin') }, (req) =>
+    withTenant(req.ctx, async (tx) => {
+      const [r] = await tx.delete(schema.assetType).where(eq(schema.assetType.id, req.params.id)).returning();
+      if (!r) throw new HttpError(404, 'Product not found');
+      await audit(tx, { tenantId: req.ctx.tenantId!, actorId: req.ctx.userId, action: 'product.delete', entity: 'asset_type', entityId: r.id, before: { name: r.name } });
+      return { id: r.id, deleted: true };
+    }),
+  );
+  // Set the quantity of a product held in a warehouse (upsert).
+  app.put<{ Params: { id: string } }>('/products/:id/stock', { onRequest: app.requireRole('owner', 'admin') }, async (req) => {
+    const b = stockSetSchema.parse(req.body);
+    return withTenant(req.ctx, async (tx) => {
+      const [existing] = await tx.select().from(schema.stock).where(
+        and(eq(schema.stock.assetTypeId, req.params.id), eq(schema.stock.warehouseId, b.warehouseId)),
+      );
+      let row;
+      if (existing) {
+        [row] = await tx.update(schema.stock).set({ qty: b.qty, updatedAt: new Date() }).where(eq(schema.stock.id, existing.id)).returning();
+      } else {
+        [row] = await tx.insert(schema.stock).values({
+          tenantId: req.ctx.tenantId!, assetTypeId: req.params.id, warehouseId: b.warehouseId, qty: b.qty,
+        }).returning();
+      }
+      return row;
+    });
+  });
 
   app.get<{ Querystring: { from?: string; to?: string } }>(
     '/availability',
@@ -392,9 +572,10 @@ export async function workspaceRoutes(app: FastifyInstance) {
         const hours = ev.startsAt && ev.endsAt
           ? Math.max(1, Math.round((ev.endsAt.getTime() - ev.startsAt.getTime()) / 3.6e6))
           : 8;
-        // Simple deterministic pricing model.
+        // Venue hire uses the room → floor → building rate; other lines deterministic.
+        const rate = await resolveHourlyRate(tx, req.ctx, ev.spaceId);
         const lines = [
-          { label: `Venue — ${ev.name} (${hours}h)`, amount: hours * 100, kind: 'venue' as const },
+          { label: `Venue — ${ev.name} (${hours}h × ${rate})`, amount: hours * rate, kind: 'venue' as const },
           { label: 'AV package (projector + mics + stage)', amount: 200, kind: 'equipment' as const },
           { label: 'Staffing — crew', amount: Math.max(120, Math.ceil(ev.attendees / 45) * 40), kind: 'staffing' as const },
           { label: 'Cleaning & teardown', amount: 100, kind: 'cleaning' as const },
@@ -549,8 +730,11 @@ export async function workspaceRoutes(app: FastifyInstance) {
      ops/crew/viewer; and the LAST active owner can never be demoted, suspended or
      removed (a workspace must always have an owner). */
   const actorRole = (req: { auth?: { role: Role | null } }) => req.auth?.role as Role;
+  // admin is the top role; admins can manage admins and everyone below. (owner is a
+  // legacy alias of admin and is treated as top.)
+  const isTopRole = (r: Role) => r === 'owner' || r === 'admin';
   const outranks = (actor: Role, target: Role) =>
-    actor === 'owner' || (actor === 'admin' && ROLE_RANK[target] < ROLE_RANK['admin']);
+    isTopRole(actor) ? true : ROLE_RANK[actor] > ROLE_RANK[target];
 
   // Invite a user to the active workspace (creates the user if new; membership = invited).
   app.post('/members', { onRequest: app.requireRole('owner', 'admin') }, async (req) => {
@@ -599,15 +783,15 @@ export async function workspaceRoutes(app: FastifyInstance) {
         if (!outranks(actor, target.role)) throw new HttpError(403, `Your role can't manage a "${target.role}"`);
         if (body.role && !outranks(actor, body.role)) throw new HttpError(403, `Your role can't grant "${body.role}"`);
 
-        // Protect the last active owner from being demoted or suspended.
-        const demotingOwner = target.role === 'owner' && (body.role && body.role !== 'owner');
-        const suspendingOwner = target.role === 'owner' && body.status && body.status !== 'active';
-        if (demotingOwner || suspendingOwner) {
-          const owners = await tx
+        // Protect the last active admin from being demoted or suspended.
+        const demotingAdmin = isTopRole(target.role) && body.role && !isTopRole(body.role);
+        const suspendingAdmin = isTopRole(target.role) && body.status && body.status !== 'active';
+        if (demotingAdmin || suspendingAdmin) {
+          const admins = await tx
             .select({ id: schema.membership.id })
             .from(schema.membership)
-            .where(and(eq(schema.membership.role, 'owner'), eq(schema.membership.status, 'active')));
-          if (owners.length <= 1) throw new HttpError(409, 'A workspace must keep at least one active owner');
+            .where(and(inArray(schema.membership.role, ['owner', 'admin']), eq(schema.membership.status, 'active')));
+          if (admins.length <= 1) throw new HttpError(409, 'A workspace must keep at least one active admin');
         }
         const [updated] = await tx
           .update(schema.membership)
@@ -634,12 +818,12 @@ export async function workspaceRoutes(app: FastifyInstance) {
         const [target] = await tx.select().from(schema.membership).where(eq(schema.membership.id, req.params.id));
         if (!target) throw new HttpError(404, 'Member not found');
         if (!outranks(actor, target.role)) throw new HttpError(403, `Your role can't remove a "${target.role}"`);
-        if (target.role === 'owner') {
-          const owners = await tx
+        if (isTopRole(target.role)) {
+          const admins = await tx
             .select({ id: schema.membership.id })
             .from(schema.membership)
-            .where(and(eq(schema.membership.role, 'owner'), eq(schema.membership.status, 'active')));
-          if (owners.length <= 1) throw new HttpError(409, 'A workspace must keep at least one active owner');
+            .where(and(inArray(schema.membership.role, ['owner', 'admin']), eq(schema.membership.status, 'active')));
+          if (admins.length <= 1) throw new HttpError(409, 'A workspace must keep at least one active admin');
         }
         await tx.delete(schema.membership).where(eq(schema.membership.id, req.params.id));
         await audit(tx, {

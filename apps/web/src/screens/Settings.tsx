@@ -9,7 +9,7 @@ import { useApi } from '../lib/useApi';
 import { api, ApiError } from '../lib/api';
 import { useAuth } from '../auth/AuthContext';
 import { Card, Badge, Avatar, StatusPill, Tabs, Field, Select, MiniButton, SectionTitle, Button } from '../components/ui';
-import { ROLES, ROLE_RANK, type Role, type OperationalStatus } from '@flowchestra/shared';
+import { ASSIGNABLE_ROLES, ROLE_RANK, type Role, type OperationalStatus } from '@flowchestra/shared';
 
 interface Member { id: string; userId: string; name: string; email: string; role: Role; status: string }
 interface Space { id: string; name: string; kind: string; capacity: number; color: string | null; floor: string | null; unitCode: string | null; tenantName: string | null }
@@ -18,8 +18,7 @@ const ROLE_TONE: Record<Role, 'blue' | 'green' | 'orange' | 'neutral'> = {
   owner: 'blue', admin: 'blue', ops: 'green', crew: 'orange', viewer: 'neutral',
 };
 const ROLE_DESC: [Role, string][] = [
-  ['owner', 'Billing, settings, manage admins, delete workspace'],
-  ['admin', 'Manage members, spaces & asset catalog, approve events'],
+  ['admin', 'Full control: team, floors/rooms, inventory, billing, settings'],
   ['ops', 'Create, match, quote events; reserve assets; plan tasks'],
   ['crew', 'View assigned tasks, scan & move assets, read alerts'],
   ['viewer', 'Read-only dashboards'],
@@ -42,11 +41,10 @@ export function Settings() {
   const [saved, setSaved] = useState(false);
   const canManage = role === 'owner' || role === 'admin';
 
-  // Mirror the server's `outranks`: an owner manages anyone; an admin manages roles
-  // strictly below admin (ops/crew/viewer). Used to enable/disable row controls.
+  // Mirror the server's `outranks`: admin (top role) manages admins and everyone below.
   const canManageRole = (target: Role) =>
-    canManage && (role === 'owner' || ROLE_RANK[target] < ROLE_RANK['admin']);
-  const grantable: Role[] = role === 'owner' ? [...ROLES] : ROLES.filter((r) => ROLE_RANK[r] < ROLE_RANK['admin']);
+    canManage && (ROLE_RANK[role ?? 'viewer'] >= ROLE_RANK[target]);
+  const grantable: Role[] = ASSIGNABLE_ROLES;
 
   // Invite form state.
   const [invEmail, setInvEmail] = useState('');

@@ -52,6 +52,8 @@ export const tenant = pgTable('tenant', {
   currency: text('currency').notNull().default('EUR'),
   timezone: text('timezone').notNull().default('Europe/Tirane'),
   status: text('status').notNull().default('active'),
+  // Building-wide fallback venue hire rate (per hour). Overridden by floor/room price.
+  defaultHourlyPrice: numeric('default_hourly_price', { precision: 12, scale: 2 }).notNull().default('100'),
   createdAt: ts(),
   updatedAt: tsU(),
 });
@@ -87,7 +89,23 @@ export const membership = pgTable(
   }),
 );
 
-/* ---- Spaces & assets ---- */
+/* ---- Floors, spaces (rooms) & assets ---- */
+// A real, editable floor of the building, with its own capacity and optional hire rate.
+export const floor = pgTable(
+  'floor',
+  {
+    id: id(),
+    tenantId: uuid('tenant_id').notNull().references(() => tenant.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    level: integer('level').notNull().default(0),
+    capacity: integer('capacity').notNull().default(0),
+    hourlyPrice: numeric('hourly_price', { precision: 12, scale: 2 }), // nullable → inherit building default
+    createdAt: ts(),
+    updatedAt: tsU(),
+  },
+  (t) => ({ byTenant: index('floor_tenant_idx').on(t.tenantId) }),
+);
+
 export const space = pgTable(
   'space',
   {
@@ -98,17 +116,18 @@ export const space = pgTable(
     capacity: integer('capacity').notNull().default(0),
     color: text('color'),
     features: jsonb('features').$type<string[]>().default([]),
+    // Rooms link to a real floor; floorId is the source of truth. The legacy text
+    // columns below are kept for back-compat with existing building views.
+    floorId: uuid('floor_id').references(() => floor.id, { onDelete: 'set null' }),
+    hourlyPrice: numeric('hourly_price', { precision: 12, scale: 2 }), // nullable → inherit floor/building
     floor: text('floor'),
-    // Real-building model (e.g. the Pyramid of Tirana): floorLevel orders floors
-    // (-1 basement, 0 ground, 1, 3…) and unitCode is the radial unit number on the
-    // floor plan (e.g. `U-07`). Both nullable for venues that don't model units.
     floorLevel: integer('floor_level'),
     unitCode: text('unit_code'),
     tenantName: text('tenant_name'), // occupant/brand in this unit (e.g. "TUTO"), if leased
     createdAt: ts(),
     updatedAt: tsU(),
   },
-  (t) => ({ byTenant: index('space_tenant_idx').on(t.tenantId) }),
+  (t) => ({ byTenant: index('space_tenant_idx').on(t.tenantId), byFloor: index('space_floor_idx').on(t.floorId) }),
 );
 
 export const assetType = pgTable(
@@ -119,10 +138,45 @@ export const assetType = pgTable(
     name: text('name').notNull(),
     category: assetCategoryEnum('category').notNull().default('misc'),
     unit: text('unit').notNull().default('unit'),
+    icon: text('icon'), // lucide icon key for the product (e.g. 'chair', 'tv', 'mic')
     createdAt: ts(),
     updatedAt: tsU(),
   },
   (t) => ({ byTenant: index('asset_type_tenant_idx').on(t.tenantId) }),
+);
+
+// A stock location (warehouse / magazina), e.g. "Magazina Tirane", "Magazina Elbasan".
+export const warehouse = pgTable(
+  'warehouse',
+  {
+    id: id(),
+    tenantId: uuid('tenant_id').notNull().references(() => tenant.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    city: text('city'),
+    address: text('address'),
+    createdAt: ts(),
+    updatedAt: tsU(),
+  },
+  (t) => ({ byTenant: index('warehouse_tenant_idx').on(t.tenantId) }),
+);
+
+// Quantity of a product (asset type) held in a given warehouse. The same product can
+// have stock in multiple warehouses (Chairs: Tirane 200, Elbasan 30).
+export const stock = pgTable(
+  'stock',
+  {
+    id: id(),
+    tenantId: uuid('tenant_id').notNull().references(() => tenant.id, { onDelete: 'cascade' }),
+    assetTypeId: uuid('asset_type_id').notNull().references(() => assetType.id, { onDelete: 'cascade' }),
+    warehouseId: uuid('warehouse_id').notNull().references(() => warehouse.id, { onDelete: 'cascade' }),
+    qty: integer('qty').notNull().default(0),
+    createdAt: ts(),
+    updatedAt: tsU(),
+  },
+  (t) => ({
+    uq: uniqueIndex('stock_type_warehouse_uq').on(t.tenantId, t.assetTypeId, t.warehouseId),
+    byTenant: index('stock_tenant_idx').on(t.tenantId),
+  }),
 );
 
 export const asset = pgTable(
@@ -299,7 +353,8 @@ export const auditLog = pgTable('audit_log', {
 
 /** Tables that carry tenant_id and therefore get an RLS policy. */
 export const TENANT_SCOPED_TABLES = [
-  'membership', 'space', 'asset_type', 'asset', 'asset_location_log',
+  'membership', 'floor', 'space', 'asset_type', 'asset', 'asset_location_log',
+  'warehouse', 'stock',
   'event_request', 'event', 'quote', 'quote_line', 'reservation',
   'task', 'conflict', 'notification', 'audit_log',
 ] as const;

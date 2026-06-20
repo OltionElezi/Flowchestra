@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { signIn } from './_helpers';
+import { registerAndSkip } from './_helpers';
 
 /**
  * AI UX agents — the Copilot answers in the UI and remembers the conversation across a
@@ -8,7 +8,7 @@ import { signIn } from './_helpers';
  */
 
 test('copilot answers and remembers the conversation after a reload', async ({ page }) => {
-  await signIn(page);
+  await registerAndSkip(page); // fresh building, in the console
   await page.getByRole('button', { name: 'Copilot', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Copilot' })).toBeVisible();
   await expect(page.getByTestId('msg-assistant')).toHaveCount(1); // greeting

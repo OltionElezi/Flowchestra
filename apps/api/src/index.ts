@@ -14,7 +14,6 @@ import { authPlugin, HttpError } from './plugins/auth.js';
 import { authRoutes } from './routes/auth.js';
 import { meRoutes } from './routes/me.js';
 import { workspaceRoutes } from './routes/workspace.js';
-import { adminRoutes } from './routes/admin.js';
 import { onboardingRoutes } from './routes/onboarding.js';
 import { attachSocket } from './socket.js';
 import { pool, adminPool } from './db/client.js';
@@ -95,7 +94,6 @@ async function build() {
   await app.register(authRoutes);
   await app.register(meRoutes);
   await app.register(workspaceRoutes);
-  await app.register(adminRoutes);
   await app.register(onboardingRoutes);
 
   return app;

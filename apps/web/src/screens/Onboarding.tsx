@@ -17,7 +17,7 @@ interface Plan { venueType?: string; spaces: Space[]; assetTypes: Asset[]; sourc
 const KINDS: [string, string][] = [['hall', 'Hall'], ['outdoor', 'Outdoor'], ['unit', 'Room / unit'], ['corridor', 'Corridor'], ['entrance', 'Entrance']];
 const EXAMPLE = "We're a 4-floor hotel. A grand ballroom for 400 guests, two conference rooms for 60 each, a rooftop terrace for 120, and a lobby with a reception desk.";
 
-export function Onboarding({ onComplete }: { onComplete: () => void }) {
+export function Onboarding({ onComplete, onSkip }: { onComplete: () => void; onSkip?: () => void }) {
   const { activeTenant } = useAuth();
   const [description, setDescription] = useState('');
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -54,8 +54,13 @@ export function Onboarding({ onComplete }: { onComplete: () => void }) {
             Let's set up {activeTenant?.name ?? 'your venue'}
           </h1>
           <p style={{ color: 'var(--text-body)', fontSize: 'var(--text-md)', lineHeight: 1.6, maxWidth: 620 }}>
-            Tell me about your building in plain language — the rooms or halls, how many people each holds, and which floor they're on. I'll turn it into your workspace.
+            Tell me about your building in plain language — the rooms or halls, how many people each holds, and which floor they're on. I'll turn it into your workspace. Or set it up yourself in Floors &amp; Rooms.
           </p>
+          {onSkip && (
+            <button onClick={onSkip} style={{ marginTop: 10, background: 'none', border: 'none', color: 'var(--tenant-accent)', cursor: 'pointer', fontSize: 'var(--text-sm)', fontWeight: 600, padding: 0 }}>
+              Skip — I'll set up manually →
+            </button>
+          )}
         </div>
 
         {error && <div style={{ color: 'var(--status-conflict)', background: 'var(--status-conflict-soft)', padding: '10px 14px', borderRadius: 'var(--radius-sm)' }}>{error}</div>}

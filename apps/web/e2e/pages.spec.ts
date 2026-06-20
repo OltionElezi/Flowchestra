@@ -1,48 +1,29 @@
 import { test, expect } from '@playwright/test';
-import { signIn } from './_helpers';
+import { registerAndSkip } from './_helpers';
 
 /**
- * "Are all the pages real?" — the human agent signs in once, then visits every screen
- * in the console nav, asserting each one renders its header and that no client error or
- * failed backend call occurs along the way. A stub/dead page shows up here as a missing
- * heading or a 4xx/5xx from the API.
+ * Admin panel tour — every nav screen renders for an admin, the Platform/SuperAdmin
+ * screen is gone, and Floors & Rooms is present.
  */
-
-const DEMO = { email: 'demo@flowchestra.dev', password: 'flowchestra' };
-
-// nav button label → heading the screen renders once selected.
-const SCREENS: Array<[string, string]> = [
-  ['Mission Control', 'Mission Control'],
-  ['Copilot', 'Copilot'],
-  ['New Request', 'New Request'],
-  ['Calendar', 'Calendar'],
-  ['Building', 'Building'],
-  ['Inventory', 'Inventory'],
-  ['Operations', 'Operations'],
-  ['Analytics', 'Analytics'],
-  ['Billing', 'Billing'],
-  ['Audit Log', 'Audit Log'],
-  ['Settings & Team', 'Settings & Team'],
-  ['Platform', 'Platform'], // demo user is a platform admin → this nav item is shown
+const SCREENS = [
+  'Mission Control', 'Copilot', 'New Request', 'Calendar', 'Building',
+  'Floors & Rooms', 'Inventory', 'Operations', 'Analytics', 'Billing', 'Audit Log', 'Settings & Team',
 ];
 
-test('every console page renders with live data', async ({ page }) => {
+test('every admin page renders; no Platform screen', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
-  page.on('response', (r) => {
-    if (r.url().includes(':4000') && r.status() >= 400) {
-      errors.push(`HTTP ${r.status()} ${r.request().method()} ${new URL(r.url()).pathname}`);
-    }
-  });
+  page.on('response', (r) => { if (r.url().includes(':4000') && r.status() >= 400) errors.push(`HTTP ${r.status()} ${new URL(r.url()).pathname}`); });
 
-  await signIn(page, DEMO.email, DEMO.password);
+  await registerAndSkip(page);
 
-  for (const [nav, heading] of SCREENS) {
-    await page.getByRole('button', { name: nav, exact: true }).click();
-    await expect(page.getByRole('heading', { name: heading })).toBeVisible();
-    // Let each screen's data fetch settle so a failing call is attributed here.
+  // Platform/SuperAdmin is removed.
+  await expect(page.getByRole('button', { name: 'Platform', exact: true })).toHaveCount(0);
+
+  for (const name of SCREENS) {
+    await page.getByRole('button', { name, exact: true }).click();
+    await expect(page.getByRole('heading', { name, exact: true }).first()).toBeVisible();
     await page.waitForLoadState('networkidle');
   }
-
-  expect(errors, `errors while touring pages:\n${errors.join('\n')}`).toEqual([]);
+  expect(errors, `errors touring pages:\n${errors.join('\n')}`).toEqual([]);
 });

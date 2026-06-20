@@ -19,6 +19,10 @@ export const WRITE_ROLES: Role[] = ['owner', 'admin', 'ops'];
 /** Roles permitted to manage a workspace's team (invite/role/suspend/remove). */
 export const MANAGE_MEMBER_ROLES: Role[] = ['owner', 'admin'];
 
+/** Roles offered in UI pickers. `owner` is a deprecated alias of admin and is never
+ *  granted in new flows; admin is the top role for a building. */
+export const ASSIGNABLE_ROLES: Role[] = ['admin', 'ops', 'crew', 'viewer'];
+
 /** Privilege rank — a manager can only act on members at or below their own rank,
  *  and only an owner may grant or change the `owner`/`admin` roles. */
 export const ROLE_RANK: Record<Role, number> = { owner: 5, admin: 4, ops: 3, crew: 2, viewer: 1 };
@@ -205,6 +209,64 @@ export const onboardingApplySchema = z.object({
   spaces: z.array(onboardingSpaceSchema).min(1).max(40),
   assetTypes: z.array(onboardingAssetSchema).max(20).optional(),
 });
+
+/* ------------------------------------------------------------------ */
+/* Inventory: warehouses, products, per-warehouse stock                */
+/* ------------------------------------------------------------------ */
+export const warehouseSchema = z.object({
+  name: z.string().min(1).max(120),
+  city: z.string().max(80).optional(),
+  address: z.string().max(200).optional(),
+});
+export const productSchema = z.object({
+  name: z.string().min(1).max(120),
+  category: z.enum(ASSET_CATEGORIES),
+  unit: z.string().min(1).max(40).default('unit'),
+  icon: z.string().max(60).optional(),
+});
+export const stockSetSchema = z.object({
+  warehouseId: z.string().uuid(),
+  qty: z.number().int().nonnegative(),
+});
+
+/* ------------------------------------------------------------------ */
+/* Floors & rooms (with capacity + pricing)                            */
+/* ------------------------------------------------------------------ */
+const priceField = z.number().nonnegative().nullable().optional();
+export const floorSchema = z.object({
+  name: z.string().min(1).max(120),
+  level: z.number().int().default(0),
+  capacity: z.number().int().nonnegative().default(0),
+  hourlyPrice: priceField,
+});
+export const roomSchema = z.object({
+  name: z.string().min(1).max(120),
+  kind: z.enum(SPACE_KINDS).default('hall'),
+  floorId: z.string().uuid().nullable().optional(),
+  capacity: z.number().int().nonnegative().default(0),
+  hourlyPrice: priceField,
+  color: z.string().max(20).nullable().optional(),
+  features: z.array(z.string().max(40)).max(20).optional(),
+});
+
+/** ~100 lucide-react icon keys offered for products in the inventory icon picker.
+ *  Kept here so the API can validate and the web picker can render the same set. */
+export const PRODUCT_ICONS = [
+  'armchair', 'sofa', 'bed', 'lamp-desk', 'lamp', 'table', 'table-2', 'panel-top', 'presentation',
+  'projector', 'tv', 'tv-2', 'monitor', 'monitor-speaker', 'laptop', 'tablet', 'smartphone',
+  'keyboard', 'mouse', 'mouse-pointer-2', 'printer', 'scan', 'qr-code', 'webcam', 'video',
+  'speaker', 'volume-2', 'mic', 'mic-2', 'headphones', 'radio', 'music', 'piano', 'guitar',
+  'cable', 'plug', 'plug-zap', 'power', 'battery', 'zap', 'lightbulb', 'flashlight',
+  'wifi', 'router', 'server', 'hard-drive', 'cpu', 'memory-stick', 'usb',
+  'utensils', 'utensils-crossed', 'coffee', 'cup-soda', 'wine', 'beer', 'refrigerator', 'microwave',
+  'shopping-cart', 'package', 'package-2', 'boxes', 'box', 'container', 'archive', 'truck', 'forklift',
+  'trash-2', 'recycle', 'brush', 'paint-roller', 'wrench', 'hammer', 'screwdriver', 'drill', 'ruler',
+  'flag', 'flag-triangle-right', 'tent', 'umbrella', 'fan', 'air-vent', 'thermometer', 'flame', 'snowflake',
+  'door-open', 'door-closed', 'fence', 'signpost', 'map-pin', 'building', 'building-2', 'warehouse', 'store',
+  'shield', 'fire-extinguisher', 'first-aid', 'stethoscope', 'cross',
+  'clock', 'calendar', 'ticket', 'badge', 'id-card', 'shirt', 'gift', 'flower', 'trees', 'sparkles',
+] as const;
+export type ProductIcon = (typeof PRODUCT_ICONS)[number];
 
 /* ------------------------------------------------------------------ */
 /* JWT claims                                                          */

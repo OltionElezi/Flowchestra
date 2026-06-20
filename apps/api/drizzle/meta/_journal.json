@@ -15,6 +15,13 @@
       "when": 1781910497776,
       "tag": "0001_round_toad_men",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1781979784979,
+      "tag": "0002_typical_queen_noir",
+      "breakpoints": true
     }
   ]
 }

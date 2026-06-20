@@ -14,41 +14,43 @@ import { Intake } from './Intake';
 import { Calendar } from './Calendar';
 import { Inventory } from './Inventory';
 import { Building } from './Building';
+import { Floors } from './Floors';
 import { Planner } from './Planner';
 import { Analytics } from './Analytics';
 import { Billing } from './Billing';
 import { Audit } from './Audit';
 import { Settings } from './Settings';
-import { Platform } from './Platform';
 import { NotificationBell } from './NotificationBell';
 import type { Role } from '@flowchestra/shared';
 
 // Each role sees only the panels it can actually use (the server enforces the same
-// rules; this keeps the UI honest so e.g. crew never lands on a 403). owner > admin >
-// ops > crew > viewer. Write actions inside a screen are gated separately by role.
+// rules; this keeps the UI honest so e.g. crew never lands on a 403). admin > ops >
+// crew > viewer (owner is a legacy alias of admin). Write actions inside a screen are
+// gated separately by role.
 const ALL: Role[] = ['owner', 'admin', 'ops', 'crew', 'viewer'];
+const MANAGE: Role[] = ['owner', 'admin'];
 const NAV = [
   { id: 'dashboard', label: 'Mission Control', roles: ALL },
   { id: 'copilot', label: 'Copilot', roles: ALL },
   { id: 'intake', label: 'New Request', roles: ['owner', 'admin', 'ops'] as Role[] },
   { id: 'calendar', label: 'Calendar', roles: ALL },
   { id: 'building', label: 'Building', roles: ALL },
+  { id: 'floors', label: 'Floors & Rooms', roles: MANAGE },
   { id: 'inventory', label: 'Inventory', roles: ALL },
   { id: 'planner', label: 'Operations', roles: ALL },
   { id: 'analytics', label: 'Analytics', roles: ['owner', 'admin', 'ops', 'viewer'] as Role[] },
-  { id: 'billing', label: 'Billing', roles: ['owner', 'admin'] as Role[] },
-  { id: 'audit', label: 'Audit Log', roles: ['owner', 'admin'] as Role[] },
+  { id: 'billing', label: 'Billing', roles: MANAGE },
+  { id: 'audit', label: 'Audit Log', roles: MANAGE },
   { id: 'settings', label: 'Settings & Team', roles: ALL },
-  { id: 'platform', label: 'Platform', roles: ALL, platformOnly: true },
 ] as const;
 type ScreenId = (typeof NAV)[number]['id'];
 
 export function Console() {
-  const { user, tenants, activeTenant, role, isPlatformAdmin, selectTenant, logout } = useAuth();
+  const { user, tenants, activeTenant, role, selectTenant, logout } = useAuth();
   const [screen, setScreen] = useState<ScreenId>('dashboard');
   const r: Role = role ?? 'viewer';
-  // Filter the nav to this role's panel (+ Platform only for platform admins).
-  const nav = NAV.filter((n) => n.roles.includes(r) && (!('platformOnly' in n && n.platformOnly) || isPlatformAdmin));
+  // Filter the nav to this role's panel.
+  const nav = NAV.filter((n) => n.roles.includes(r));
   // If the active screen isn't in this role's panel (e.g. after switching workspace to a
   // lower role), fall back to Mission Control.
   const activeScreen: ScreenId = nav.some((n) => n.id === screen) ? screen : 'dashboard';
@@ -64,7 +66,7 @@ export function Console() {
   }, [activeTenant?.id]);
 
   const title = useMemo(() => NAV.find((n) => n.id === activeScreen)?.label ?? '', [activeScreen]);
-  const tenantSlug = activeTenant?.slug ?? 'pyramid';
+  const tenantSlug = activeTenant?.slug ?? 'default';
 
   return (
     <div data-tenant={tenantSlug} style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: 'var(--surface-canvas)', fontFamily: 'var(--font-sans)' }}>
@@ -158,13 +160,13 @@ export function Console() {
           {activeScreen === 'intake' && <Intake />}
           {activeScreen === 'calendar' && <Calendar />}
           {activeScreen === 'building' && <Building />}
+          {activeScreen === 'floors' && <Floors />}
           {activeScreen === 'inventory' && <Inventory />}
           {activeScreen === 'planner' && <Planner />}
           {activeScreen === 'analytics' && <Analytics />}
           {activeScreen === 'billing' && <Billing />}
           {activeScreen === 'audit' && <Audit />}
           {activeScreen === 'settings' && <Settings />}
-          {activeScreen === 'platform' && isPlatformAdmin && <Platform />}
         </main>
       </div>
     </div>

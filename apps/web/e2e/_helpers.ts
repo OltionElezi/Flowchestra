@@ -1,15 +1,28 @@
 import { expect, type Page } from '@playwright/test';
 
 /**
- * Shared sign-in: the public landing is the entry point now, so click through to the
- * login form, authenticate, and wait for the console.
+ * The app ships with no seed data, so tests self-register a fresh building (the first
+ * user becomes its admin). registerBuilding leaves you on the AI onboarding wizard;
+ * registerAndSkip skips it to land in the console with an empty building.
  */
-export async function signIn(page: Page, email = 'demo@flowchestra.dev', password = 'flowchestra') {
+let n = 0;
+export const uniqueEmail = () => `agent+${Date.now().toString(36)}${n++}@flowchestra.test`;
+
+export async function registerBuilding(page: Page, businessName = `Agent Venue ${Date.now()}`) {
   await page.goto('/');
-  // Landing → login form ("Sign in" appears in the header and hero; take the first).
-  await page.getByRole('button', { name: 'Sign in', exact: true }).first().click();
-  await page.getByLabel('Email').fill(email);
-  await page.getByLabel('Password').fill(password);
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click(); // form submit
+  await page.getByRole('button', { name: 'Register your venue', exact: true }).first().click();
+  await expect(page.getByRole('heading', { name: 'Register your venue' })).toBeVisible();
+  await page.getByLabel('Business name').fill(businessName);
+  await page.getByLabel('Your name').fill('Agent Admin');
+  await page.getByLabel('Email').fill(uniqueEmail());
+  await page.getByLabel('Password').fill('agentpass1');
+  await page.getByRole('button', { name: 'Create workspace' }).click();
+  // Brand-new building → AI onboarding wizard.
+  await expect(page.getByRole('heading', { name: /Let's set up/ })).toBeVisible({ timeout: 15000 });
+}
+
+export async function registerAndSkip(page: Page, businessName?: string) {
+  await registerBuilding(page, businessName);
+  await page.getByRole('button', { name: /Skip — I'll set up manually/ }).click();
   await expect(page.getByRole('heading', { name: 'Mission Control' })).toBeVisible({ timeout: 15000 });
 }

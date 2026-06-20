@@ -1,20 +1,25 @@
 /**
  * Live availability — derived, never stored (system/database.md §"Live availability").
- * For each asset type: total qty minus the qty held/confirmed by reservations that
- * overlap the requested window. RLS already scopes every row to the active tenant.
+ * For each asset type (product): total stock summed ACROSS warehouses, minus the qty
+ * held/confirmed by reservations that overlap the requested window. Reservations are
+ * tenant-wide by asset type (not per warehouse) in this phase. RLS scopes every row to
+ * the active tenant.
  */
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import { schema } from '../db/client.js';
 
+export interface WarehouseQty { warehouseId: string; warehouseName: string; qty: number }
 export interface AvailabilityRow {
   assetTypeId: string;
   name: string;
   category: string;
   unit: string;
+  icon: string | null;
   total: number;
   reserved: number;
   available: number;
+  byWarehouse: WarehouseQty[];
 }
 
 export async function availabilityByType(
@@ -24,19 +29,28 @@ export async function availabilityByType(
   const types = await tx.select().from(schema.assetType);
   if (!types.length) return [];
 
-  // total qty per type
-  const totals = await tx
+  // Per-warehouse stock rows (joined to warehouse for the name).
+  const stockRows = await tx
     .select({
-      assetTypeId: schema.asset.assetTypeId,
-      total: sql<number>`coalesce(sum(${schema.asset.qty}), 0)::int`,
+      assetTypeId: schema.stock.assetTypeId,
+      warehouseId: schema.stock.warehouseId,
+      warehouseName: schema.warehouse.name,
+      qty: schema.stock.qty,
     })
-    .from(schema.asset)
-    .groupBy(schema.asset.assetTypeId);
-  const totalMap = new Map(totals.map((t) => [t.assetTypeId, t.total]));
+    .from(schema.stock)
+    .innerJoin(schema.warehouse, eq(schema.stock.warehouseId, schema.warehouse.id));
 
-  // Reserved qty per type within the window. Asset reservations are by TYPE (batch
-  // model): reservation.resource_id holds the asset_type id, so we group by it directly
-  // — no join to individual assets (which don't carry per-reservation rows).
+  const totalMap = new Map<string, number>();
+  const byWh = new Map<string, WarehouseQty[]>();
+  for (const r of stockRows) {
+    totalMap.set(r.assetTypeId, (totalMap.get(r.assetTypeId) ?? 0) + r.qty);
+    const arr = byWh.get(r.assetTypeId) ?? [];
+    arr.push({ warehouseId: r.warehouseId, warehouseName: r.warehouseName, qty: r.qty });
+    byWh.set(r.assetTypeId, arr);
+  }
+
+  // Reserved qty per type within the window — unchanged model (reservation.resource_id
+  // holds the asset_type id; summed tenant-wide regardless of warehouse).
   const conds = [
     eq(schema.reservation.resourceType, 'asset'),
     inArray(schema.reservation.status, ['held', 'confirmed']),
@@ -64,9 +78,11 @@ export async function availabilityByType(
       name: t.name,
       category: t.category,
       unit: t.unit,
+      icon: t.icon ?? null,
       total,
       reserved: res,
       available: Math.max(0, total - res),
+      byWarehouse: byWh.get(t.id) ?? [],
     };
   });
 }

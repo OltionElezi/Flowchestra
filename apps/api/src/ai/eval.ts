@@ -12,18 +12,17 @@
  */
 import { Bot } from '../bots/client.js';
 
-const DEMO = { email: 'demo@flowchestra.dev', password: 'flowchestra' };
 const c = { reset: '\x1b[0m', dim: '\x1b[2m', bold: '\x1b[1m', green: '\x1b[32m', red: '\x1b[31m', yellow: '\x1b[33m', cyan: '\x1b[36m', gray: '\x1b[90m' };
 
 interface CopilotCase { q: string; expectFacts?: { fitsAtLeast?: number; fitsExactly?: number }; expectAny: string[] }
 interface IntakeCase { text: string; expect: { attendees?: number; type?: string } }
 
-// ---- Labelled evaluation set (extend this as you add capabilities) ----
+// ---- Labelled evaluation set (against the provisioned eval building below) ----
 const COPILOT_CASES: CopilotCase[] = [
-  { q: 'Can we host 200 people?', expectFacts: { fitsAtLeast: 1 }, expectAny: ['blue', 'hall', 'yes'] },
-  { q: 'Can we host 1000 people?', expectFacts: { fitsExactly: 0 }, expectAny: ['no', 'largest', '220'] },
-  { q: 'How many microphones are available?', expectAny: ['microphone', 'mic', '4'] },
-  { q: 'Is Blue Hall big enough for 150 people?', expectAny: ['blue', 'yes', '220'] },
+  { q: 'Can we host 200 people?', expectFacts: { fitsAtLeast: 1 }, expectAny: ['main hall', 'hall', 'yes'] },
+  { q: 'Can we host 5000 people?', expectFacts: { fitsExactly: 0 }, expectAny: ['no', 'largest', '220'] },
+  { q: 'How many microphones are available?', expectAny: ['microphone', 'mic', '12'] },
+  { q: 'Is the Main Hall big enough for 150 people?', expectAny: ['main hall', 'yes', '220'] },
 ];
 const INTAKE_CASES: IntakeCase[] = [
   { text: 'A conference for 120 people on October 9 for 6 hours with a projector and 2 microphones', expect: { attendees: 120, type: 'conference' } },
@@ -39,9 +38,16 @@ const fitsCount = (facts: { label: string; value: string }[]) =>
   Number(facts.find((f) => f.label === 'Spaces that fit')?.value ?? 'NaN');
 
 async function main() {
+  // The app ships empty — register a fresh building and provision known data so the
+  // labelled cases have something to ground against.
   const bot = new Bot('eval');
-  await bot.login(DEMO.email, DEMO.password);
-  await bot.switchTo('pyramid');
+  await bot.registerBuilding(`Eval ${Date.now().toString(36)}`, `eval+${Date.now()}@flowchestra.test`, 'evalpass12');
+  const floor = (await bot.post<{ id: string }>('/floors', { name: 'Ground', level: 0, capacity: 400 })).body;
+  await bot.post('/spaces', { name: 'Main Hall', kind: 'hall', capacity: 220, floorId: floor.id });
+  await bot.post('/spaces', { name: 'Side Room', kind: 'hall', capacity: 60, floorId: floor.id });
+  const wh = (await bot.get<{ id: string }[]>('/warehouses')).body[0];
+  const mics = (await bot.post<{ id: string }>('/products', { name: 'Microphones', category: 'audio', icon: 'mic' })).body;
+  await bot.put(`/products/${mics.id}/stock`, { warehouseId: wh.id, qty: 12 });
 
   const lat: number[] = [];
   let pass = 0, total = 0;

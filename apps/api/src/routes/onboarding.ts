@@ -45,17 +45,19 @@ export async function onboardingRoutes(app: FastifyInstance) {
       .values({ name: body.businessName, slug, plan: 'venue', branding: { accent: '#5b3df5' }, currency: body.currency, timezone: body.timezone, status: 'active' })
       .returning();
 
-    // Owner membership (RLS-scoped insert into the new tenant).
-    await withTenant({ tenantId: tenant.id, userId: user.id }, (tx) =>
-      tx.insert(schema.membership).values({ tenantId: tenant.id, userId: user.id, role: 'owner', status: 'active' }),
-    );
+    // The first user is the building's ADMIN (top role). Also create a default
+    // warehouse so products can hold stock immediately. RLS-scoped to the new tenant.
+    await withTenant({ tenantId: tenant.id, userId: user.id }, async (tx) => {
+      await tx.insert(schema.membership).values({ tenantId: tenant.id, userId: user.id, role: 'admin', status: 'active' });
+      await tx.insert(schema.warehouse).values({ tenantId: tenant.id, name: 'Main store' });
+    });
 
-    const access = signAccessToken({ sub: user.id, email, tenant_id: tenant.id, role: 'owner', platform_admin: false });
+    const access = signAccessToken({ sub: user.id, email, tenant_id: tenant.id, role: 'admin', platform_admin: false });
     const refresh = await issueRefreshToken(user.id);
     return {
       user: { id: user.id, email, name: user.name, avatarUrl: null, isPlatformAdmin: false },
       tenant: { id: tenant.id, name: tenant.name, slug: tenant.slug, currency: tenant.currency, timezone: tenant.timezone },
-      role: 'owner' as const,
+      role: 'admin' as const,
       access,
       refresh,
     };
@@ -85,11 +87,13 @@ export async function onboardingRoutes(app: FastifyInstance) {
           .insert(schema.assetType)
           .values(body.assetTypes.map((a) => ({ tenantId: req.ctx.tenantId!, name: a.name, category: a.category })))
           .returning();
-        const store = createdSpaces[0]?.id;
-        await tx.insert(schema.asset).values(types.map((t, i) => ({
-          tenantId: req.ctx.tenantId!, assetTypeId: t.id, code: `AST-${String(i + 1).padStart(3, '0')}`,
-          label: body.assetTypes![i].name, qty: body.assetTypes![i].qty, currentSpaceId: store,
-        })));
+        // Put the starter quantities into the default warehouse (created at registration).
+        const [wh] = await tx.select().from(schema.warehouse).where(eq(schema.warehouse.tenantId, req.ctx.tenantId!)).limit(1);
+        if (wh) {
+          await tx.insert(schema.stock).values(types.map((t, i) => ({
+            tenantId: req.ctx.tenantId!, assetTypeId: t.id, warehouseId: wh.id, qty: body.assetTypes![i].qty,
+          })));
+        }
         assetTypeCount = types.length;
       }
 

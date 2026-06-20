@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { AuthProvider, useAuth } from './auth/AuthContext';
 import { Public } from './screens/Public';
 import { Console } from './screens/Console';
@@ -9,13 +10,23 @@ const Loading = () => (
 );
 
 /**
- * A workspace is either being set up (no spaces yet → AI onboarding) or ready (the
- * console). Keyed by tenant id in Gate, so switching workspaces re-evaluates this.
+ * A brand-new building (no spaces yet) lands on the AI onboarding wizard, but the admin
+ * can skip it and set everything up manually via Floors & Rooms / Inventory. Keyed by
+ * tenant id in Gate, so switching workspaces re-evaluates this.
  */
 function Workspace() {
+  const { activeTenant } = useAuth();
   const spaces = useApi<{ id: string }[]>('/spaces');
+  // Remember a skip per building so a reload doesn't force onboarding again.
+  const skipKey = `fc_setup_skipped_${activeTenant?.id ?? 'none'}`;
+  const [skipped, setSkipped] = useState(() => {
+    try { return localStorage.getItem(skipKey) === '1'; } catch { return false; }
+  });
+  const skip = () => { try { localStorage.setItem(skipKey, '1'); } catch { /* ignore */ } setSkipped(true); };
   if (spaces.loading && !spaces.data) return <Loading />;
-  if ((spaces.data ?? []).length === 0) return <Onboarding onComplete={() => spaces.reload()} />;
+  if (!skipped && (spaces.data ?? []).length === 0) {
+    return <Onboarding onComplete={() => { skip(); spaces.reload(); }} onSkip={skip} />;
+  }
   return <Console />;
 }
 

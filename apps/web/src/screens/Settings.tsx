@@ -17,6 +17,12 @@ interface Space { id: string; name: string; kind: string; capacity: number; colo
 const ROLE_TONE: Record<Role, 'blue' | 'green' | 'orange' | 'neutral'> = {
   owner: 'blue', admin: 'blue', ops: 'green', crew: 'orange', viewer: 'neutral',
 };
+// Solid accent per role for the avatar ring + row marker — keyed to the hall palette.
+const ROLE_RING: Record<Role, string> = {
+  owner: 'var(--hall-blue)', admin: 'var(--hall-blue)', ops: 'var(--hall-green)',
+  crew: 'var(--hall-orange)', viewer: 'var(--concrete-400)',
+};
+const ROLE_ORDER: Role[] = ['owner', 'admin', 'ops', 'crew', 'viewer'];
 const TEAM_TONE: Record<CrewTeam, 'blue' | 'green' | 'orange' | 'neutral'> = {
   av: 'blue', floor: 'green', foh: 'orange', coordination: 'neutral', cleaning: 'neutral',
 };
@@ -44,6 +50,61 @@ const TOGGLEABLE_NAV: [string, string][] = [
   ['floors', 'Floors & Rooms'], ['inventory', 'Inventory'], ['clients', 'Clients'], ['planner', 'Operations'],
   ['tasks', 'Task Tracking'], ['shifts', 'Shifts'], ['analytics', 'Analytics'], ['billing', 'Billing'], ['audit', 'Audit Log'],
 ];
+
+/** A single member tile — role-colored avatar ring + accent marker, hover lift,
+ *  inline role control and reveal-on-hover management actions. */
+function MemberRow({ m, manageable, isSelf, grantable, onRole, onToggle, onRemove }: {
+  m: Member; manageable: boolean; isSelf: boolean; grantable: Role[];
+  onRole: (next: Role) => void; onToggle: () => void; onRemove: () => void;
+}) {
+  const [hover, setHover] = useState(false);
+  const ring = ROLE_RING[m.role];
+  const suspended = m.status === 'suspended';
+  const canAct = manageable && !isSelf;
+  return (
+    <div
+      data-testid={`member-${m.email}`}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      style={{
+        position: 'relative', display: 'grid', gridTemplateColumns: '1fr 132px 148px 112px auto',
+        alignItems: 'center', gap: 12, padding: '12px 14px 12px 18px', borderRadius: 'var(--radius-sm)',
+        border: `1px solid ${hover ? 'var(--border-default)' : 'var(--border-subtle)'}`,
+        background: hover ? 'var(--surface-sunken)' : 'var(--surface-card)',
+        boxShadow: hover ? 'var(--shadow-sm)' : 'none',
+        transform: hover ? 'translateY(-1px)' : 'none', opacity: suspended ? 0.66 : 1, overflow: 'hidden',
+        transition: 'transform var(--dur-fast) var(--ease-standard), box-shadow var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard), background var(--dur-fast) var(--ease-standard)',
+      }}
+    >
+      {/* Role marker — a vertical accent bar that brightens on hover. */}
+      <span style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: 3, background: ring, opacity: hover ? 1 : 0.55 }} />
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+        <span style={{ flex: 'none', borderRadius: 999, lineHeight: 0, boxShadow: `0 0 0 2px var(--surface-card), 0 0 0 3px ${ring}` }}>
+          <Avatar name={m.name} size={36} />
+        </span>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontSize: 'var(--text-md)', fontWeight: 600, color: 'var(--text-strong)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {m.name}{isSelf && <span style={{ color: 'var(--text-faint)', fontWeight: 400 }}> · you</span>}
+          </div>
+          <div style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-2xs)', color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{m.email}</div>
+        </div>
+      </div>
+      {canAct
+        ? <Select value={m.role} onChange={(v) => onRole(v as Role)} options={grantable.map((r) => [r, r])} compact />
+        : <Badge tone={ROLE_TONE[m.role]}>{m.role}</Badge>}
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>{m.team && <Badge tone={TEAM_TONE[m.team] ?? 'neutral'}>{TEAM_LABEL[m.team] ?? m.team}</Badge>}</div>
+      <StatusPill status={memberStatus(m.status)} />
+      <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', minHeight: 28, opacity: canAct ? (hover ? 1 : 0.35) : 0, transition: 'opacity var(--dur-fast) var(--ease-standard)' }}>
+        {canAct && (
+          <>
+            <MiniButton onClick={onToggle} title={suspended ? 'Reactivate' : 'Suspend'}>{suspended ? 'Reactivate' : 'Suspend'}</MiniButton>
+            <MiniButton tone="danger" onClick={onRemove} title="Remove from workspace">Remove</MiniButton>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
 
 export function Settings() {
   const { activeTenant, role, user } = useAuth();

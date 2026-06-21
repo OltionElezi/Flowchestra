@@ -47,6 +47,7 @@ export function Intake() {
   const [reserved, setReserved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [overbookMsg, setOverbookMsg] = useState<string | null>(null); // 409 → confirm overbook
+  const [showCopilot, setShowCopilot] = useState(false); // collapsible copilot panel
 
   const reset = () => {
     setRequestId(null); setParsed(null); setMatches([]); setPicked(null);
@@ -122,14 +123,15 @@ export function Intake() {
     <div style={{ maxWidth: 880, display: 'flex', flexDirection: 'column', gap: 22 }}>
       {error && <div style={{ color: 'var(--status-conflict)', background: 'var(--status-conflict-soft)', padding: '10px 14px', borderRadius: 'var(--radius-sm)' }}>{error}</div>}
 
-      {/* Ask the copilot — grounded Q&A while you scope the request */}
+      {/* Ask the copilot — collapsible so it never blocks the request form */}
       <div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12 }}>
-          <span style={{ width: 28, height: 28, borderRadius: 999, display: 'grid', placeItems: 'center', background: 'var(--tenant-accent)', color: 'var(--text-on-accent)', fontWeight: 700 }}>✦</span>
+        <button onClick={() => setShowCopilot((s) => !s)} style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%', textAlign: 'left', background: 'none', border: 'none', cursor: 'pointer', padding: 0, marginBottom: showCopilot ? 12 : 0 }}>
+          <span style={{ width: 28, height: 28, borderRadius: 999, display: 'grid', placeItems: 'center', background: 'var(--tenant-accent)', color: 'var(--text-on-accent)', fontWeight: 700, flex: 'none' }}>✦</span>
           <span style={{ fontFamily: 'var(--font-display)', fontSize: 'var(--text-lg)', fontWeight: 600, color: 'var(--text-strong)' }}>Ask the copilot</span>
           <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)' }}>Check capacity, availability or conflicts before you scope the request.</span>
-        </div>
-        <Copilot />
+          <span style={{ marginLeft: 'auto', fontSize: 'var(--text-sm)', color: 'var(--tenant-accent)', fontWeight: 600 }}>{showCopilot ? 'Hide ▲' : 'Open ▾'}</span>
+        </button>
+        {showCopilot && <Copilot />}
       </div>
 
       {/* Step 1 */}

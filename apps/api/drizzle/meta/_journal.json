@@ -8,6 +8,20 @@
       "when": 1782000314555,
       "tag": "0000_dizzy_pride",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1782007899077,
+      "tag": "0001_yummy_vampiro",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1782009375352,
+      "tag": "0002_luxuriant_aaron_stack",
+      "breakpoints": true
     }
   ]
 }

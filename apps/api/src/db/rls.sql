@@ -15,7 +15,8 @@ DECLARE
     'membership','shift','client','floor','space','asset_type','asset','asset_location_log',
     'warehouse','stock',
     'event_request','event','quote','quote_line','reservation',
-    'task','conflict','notification','audit_log'
+    'task','conflict','notification','audit_log',
+    'conversation','message','conversation_read','device_token','call_log'
   ];
 BEGIN
   FOREACH tbl IN ARRAY scoped LOOP

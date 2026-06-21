@@ -109,7 +109,13 @@ GET  /events                     POST /events/:id/transition (state machine + au
 GET  /conflicts · /notifications · /audit
 POST /event-requests             AI intake → structured event_request
 POST /copilot/ask                grounded read-only Q&A
-WS   tenant:<id>                 event.changed / reservation.changed / notification.created
+GET  /conversations              team chat threads (general + per-event) with unread
+GET  /conversations/:id/messages · POST /conversations/:id/messages · POST .../read
+POST /devices · DELETE /devices  register an Expo push token (native mobile)
+PATCH /me/phone                  set my contact number (native team directory + calling)
+PATCH /tasks/:id { pinned }      pin/star a task (native My Tasks)
+WS   tenant:<id>                 event.changed / reservation.changed / notification.created / task.changed / message.created
+WS   call:<tenant>:<member>      call.invite / answer / ice-candidate / reject / end (1:1 signaling)
 ```
 
 ## Running the three apps (website · desktop exe · Android apk)
@@ -151,8 +157,57 @@ Install on a device: `adb install -r app-debug.apk` (USB debugging on), or copy 
 to the phone. The phone must be on the **same WiFi** as the dev machine, with the API and
 web (`--host`) running. For a store-ready signed build, use `eas build -p android`.
 
-> The current build is wired for this machine's LAN IP **192.168.1.187**. Change it in the
-> two files above if your IP differs (`ipconfig`).
+> `apps/web/.env` now leaves `VITE_API_URL` empty so the web build **auto-derives** the API
+> host from wherever the page is served (browser localhost, the LAN IP on a phone, or
+> `file://` → localhost in the desktop shell). You only set `app.json` → `extra.webUrl` to
+> your LAN IP for the phone build (`ipconfig`); the API URL follows automatically.
+
+## Mobile — native team features (hybrid app)
+
+`apps/mobile` is no longer a thin WebView. The **Home** tab is still the full web console
+in a WebView (and carries the **auth bridge** — sign in once there and the session is
+handed to the native layer via `postMessage`); the other tabs are **native**:
+
+- **Messages** — team chat: a general thread + one per event, realtime, unread badges.
+- **Team** — the workspace directory with roles, phone numbers, **in-app voice/video
+  calling** (WebRTC) and tap-to-dial; plus an editor for your own number.
+- **Tasks** — the task board with **pinning** (pinned sort to the top), done toggles and
+  quantitative +/- counters, live over the socket.
+- **Notifications** — the workspace feed + **Expo push** on new messages.
+
+Source layout: `apps/mobile/src/{auth,api,realtime,calling,push,navigation,screens,components,theme}`.
+Native screens reuse the same API + tenant token bridged from the console (`api/client.ts`
+mirrors the web client's two-step refresh: `/auth/refresh` → `/tenants/:id/switch`).
+
+### Why a dev/EAS build (Expo Go no longer suffices)
+`react-native-webrtc` (calling) and Android background push are native modules that Expo Go
+can't host, so the APK must be a **prebuilt dev/EAS build**. The Home WebView still loads
+the web console over the LAN exactly as before.
+
+```bash
+cd apps/mobile
+npm install
+npx expo install            # (deps already pinned in package.json)
+npx expo prebuild --platform android
+npx expo run:android        # dev build on a device/emulator
+#  …or a release APK:
+cd android && ./gradlew assembleDebug   # → android/app/build/outputs/apk/debug/app-debug.apk
+#  …or a signed build with push credentials:
+eas build -p android
+```
+
+`app.json` already declares the config plugins (`@config-plugins/react-native-webrtc`,
+`expo-build-properties` minSdk 24, `expo-notifications`), the Android permissions (CAMERA,
+RECORD_AUDIO, POST_NOTIFICATIONS, …) and `extra.iceServers`.
+
+### Enabling background push (FCM) and reliable calls (TURN)
+- **Push:** in-app realtime + foreground notifications work immediately. Lock-screen
+  delivery on a standalone APK needs **FCM**: add `google-services.json`, upload the FCM
+  key to your Expo project (`eas credentials`), and ship a dev/EAS build. The full pipeline
+  (device-token table, `/devices`, send-on-message) is already wired.
+- **Calling:** same-WiFi calls work with the bundled free STUN server. Cross-network/NAT
+  calls need a **TURN** server (e.g. coturn) — add it to `app.json` → `extra.iceServers`
+  (and serve short-lived creds from the API if you don't want them baked into the APK).
 
 ## Testing bots & monitor
 
@@ -164,7 +219,18 @@ state machine, tasks, validation, settings and websockets.
 ```bash
 npm run bots --workspace apps/api          # run once, prints a report, exits 0/1
 npm run bots:watch --workspace apps/api    # monitor: re-runs every 12s, clears the screen
+npm run bots:mobile --workspace apps/api   # NATIVE simulation (below)
 ```
+
+### Native mobile simulation (`bots:mobile`)
+Tests the mobile features WITHOUT running the app — several simulated team members, each
+its own HTTP client + realtime socket, register devices, chat, mark read, pin tasks, set
+contact numbers and place an in-app call **concurrently**. It measures per-endpoint
+**latency**, verifies realtime + call-signaling **delivery to every member**, enforces
+**cross-tenant isolation** (an outside tenant must not be able to ring a member), and
+confirms the rows landed in the **database** — then prints a per-user report and exits
+0/1. This is the supported way to validate the mobile backend; you never have to run the
+device app to catch a regression.
 
 Bots authenticate as `demo@flowchestra.dev` and exercise three roles across three
 tenants (owner@Pyramid, ops@Amphitheatre, viewer@Opera). Write-scenarios create their

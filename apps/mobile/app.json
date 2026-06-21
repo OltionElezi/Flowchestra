@@ -10,15 +10,34 @@
       "backgroundColor": "#1a1814",
       "resizeMode": "contain"
     },
+    "plugins": [
+      ["expo-build-properties", { "android": { "minSdkVersion": 24 } }],
+      "@config-plugins/react-native-webrtc",
+      ["expo-notifications", { "color": "#4a32d6" }]
+    ],
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.flowchestra.app"
+      "bundleIdentifier": "com.flowchestra.app",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Flowchestra uses the camera for in-app video calls with your team.",
+        "NSMicrophoneUsageDescription": "Flowchestra uses the microphone for in-app calls with your team."
+      }
     },
     "android": {
-      "package": "com.flowchestra.app"
+      "package": "com.flowchestra.app",
+      "permissions": [
+        "CAMERA",
+        "RECORD_AUDIO",
+        "MODIFY_AUDIO_SETTINGS",
+        "INTERNET",
+        "POST_NOTIFICATIONS",
+        "WAKE_LOCK",
+        "FOREGROUND_SERVICE"
+      ]
     },
     "extra": {
-      "webUrl": "http://172.20.10.3:5173"
+      "webUrl": "http://172.20.10.3:5173",
+      "iceServers": [{ "urls": "stun:stun.l.google.com:19302" }]
     }
   }
 }

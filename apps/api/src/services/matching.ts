@@ -3,8 +3,12 @@
  * "Matching"). Best fit is the smallest space that still seats everyone; oversized or
  * undersized spaces score lower. Returns a ranked list with a confidence percentage.
  */
+import { and, inArray, isNull } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import { schema } from '../db/client.js';
+
+/** Kinds that can host an event. Leased units / corridors / entrances are excluded. */
+export const BOOKABLE_KINDS = ['hall', 'outdoor'] as const;
 
 export interface SpaceMatch {
   spaceId: string;
@@ -16,7 +20,11 @@ export interface SpaceMatch {
 }
 
 export async function matchSpaces(tx: Db, attendees: number): Promise<SpaceMatch[]> {
-  const spaces = await tx.select().from(schema.space);
+  // Only event-bookable spaces: a hall/outdoor that is NOT leased to a business
+  // (tenantName set = a company occupies it, so it never hosts events).
+  const spaces = await tx.select().from(schema.space).where(
+    and(isNull(schema.space.tenantName), inArray(schema.space.kind, [...BOOKABLE_KINDS])),
+  );
   const scored = spaces.map((s) => {
     let match: number;
     if (s.capacity >= attendees) {

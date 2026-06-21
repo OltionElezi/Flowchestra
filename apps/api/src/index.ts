@@ -15,6 +15,8 @@ import { authRoutes } from './routes/auth.js';
 import { meRoutes } from './routes/me.js';
 import { workspaceRoutes } from './routes/workspace.js';
 import { onboardingRoutes } from './routes/onboarding.js';
+import { messagingRoutes } from './routes/messaging.js';
+import { deviceRoutes } from './routes/devices.js';
 import { attachSocket } from './socket.js';
 import { pool, adminPool } from './db/client.js';
 import { startNotifyScheduler } from './services/scheduler.js';
@@ -96,6 +98,8 @@ async function build() {
   await app.register(meRoutes);
   await app.register(workspaceRoutes);
   await app.register(onboardingRoutes);
+  await app.register(messagingRoutes);
+  await app.register(deviceRoutes);
 
   return app;
 }

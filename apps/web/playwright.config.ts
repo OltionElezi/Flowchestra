@@ -24,4 +24,12 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
+  // Auto-start the web dev server (reused if already running). The API (:4000) + Postgres
+  // must be up separately (npm run infra:up && npm run dev:api).
+  webServer: {
+    command: 'npm run dev -w @flowchestra/web',
+    url: WEB,
+    reuseExistingServer: true,
+    timeout: 120_000,
+  },
 });

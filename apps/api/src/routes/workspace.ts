@@ -19,6 +19,7 @@ import {
   stockTransferSchema,
   floorSchema,
   roomSchema,
+  layoutSchema,
   shiftSchema,
   taskUpdateSchema,
   splitApplySchema,
@@ -31,13 +32,13 @@ import {
   type EventStatus,
   type Role,
 } from '@flowchestra/shared';
-import { db, schema, withTenant } from '../db/client.js';
+import { db, schema, withTenant, type Db } from '../db/client.js';
 import { availabilityByType } from '../services/availability.js';
 import { audit } from '../services/audit.js';
 import { emitToTenant } from '../socket.js';
 import { HttpError } from '../plugins/auth.js';
 import { parseIntake, askCopilot, splitWork } from '../services/ai.js';
-import { matchSpaces } from '../services/matching.js';
+import { matchSpaces, BOOKABLE_KINDS } from '../services/matching.js';
 import { buildTaskPlan } from '../services/plan.js';
 import { detectConflicts } from '../services/conflicts.js';
 import { resolveHourlyRate } from '../services/pricing.js';
@@ -61,6 +62,10 @@ export async function workspaceRoutes(app: FastifyInstance) {
         tenantId: req.ctx.tenantId!, name: b.name, kind: b.kind, capacity: b.capacity,
         floorId: b.floorId ?? null, hourlyPrice: b.hourlyPrice != null ? String(b.hourlyPrice) : null,
         color: b.color ?? null, features: b.features ?? [],
+        posX: b.posX ?? null, posZ: b.posZ ?? null,
+        ...(b.sizeW !== undefined ? { sizeW: b.sizeW } : {}),
+        ...(b.sizeD !== undefined ? { sizeD: b.sizeD } : {}),
+        ...(b.rotation !== undefined ? { rotation: b.rotation } : {}),
       }).returning();
       await audit(tx, { tenantId: req.ctx.tenantId!, actorId: req.ctx.userId, action: 'space.create', entity: 'space', entityId: created.id, after: { name: created.name } });
       return created;
@@ -78,10 +83,33 @@ export async function workspaceRoutes(app: FastifyInstance) {
         ...(b.hourlyPrice !== undefined ? { hourlyPrice: b.hourlyPrice != null ? String(b.hourlyPrice) : null } : {}),
         ...(b.color !== undefined ? { color: b.color } : {}),
         ...(b.features !== undefined ? { features: b.features } : {}),
+        ...(b.posX !== undefined ? { posX: b.posX } : {}),
+        ...(b.posZ !== undefined ? { posZ: b.posZ } : {}),
+        ...(b.sizeW !== undefined ? { sizeW: b.sizeW } : {}),
+        ...(b.sizeD !== undefined ? { sizeD: b.sizeD } : {}),
+        ...(b.rotation !== undefined ? { rotation: b.rotation } : {}),
         updatedAt: new Date(),
       }).where(eq(schema.space.id, req.params.id)).returning();
       if (!updated) throw new HttpError(404, 'Room not found');
       return updated;
+    });
+  });
+
+  // Bulk-save room positions for the 3D building view ("Generate layout").
+  app.patch('/spaces/layout', { onRequest: app.requireRole('owner', 'admin') }, async (req) => {
+    const b = layoutSchema.parse(req.body);
+    return withTenant(req.ctx, async (tx) => {
+      for (const r of b.rooms) {
+        await tx.update(schema.space).set({
+          posX: r.posX, posZ: r.posZ,
+          ...(r.sizeW !== undefined ? { sizeW: r.sizeW } : {}),
+          ...(r.sizeD !== undefined ? { sizeD: r.sizeD } : {}),
+          ...(r.rotation !== undefined ? { rotation: r.rotation } : {}),
+          updatedAt: new Date(),
+        }).where(eq(schema.space.id, r.id));
+      }
+      await audit(tx, { tenantId: req.ctx.tenantId!, actorId: req.ctx.userId, action: 'space.layout', entity: 'space', after: { count: b.rooms.length } });
+      return { ok: true, updated: b.rooms.length };
     });
   });
 
@@ -598,9 +626,19 @@ export async function workspaceRoutes(app: FastifyInstance) {
     endsAt: z.string().datetime().optional(),
     requestId: z.string().uuid().optional(),
   });
+  // A space can host an event only if it's a bookable kind (hall/outdoor) and NOT leased
+  // to a business (tenantName). Leased units are permanently occupied by their tenant.
+  const assertBookable = async (tx: Db, spaceId: string) => {
+    const [sp] = await tx.select().from(schema.space).where(eq(schema.space.id, spaceId));
+    if (!sp) throw new HttpError(404, 'Space not found');
+    if (sp.tenantName) throw new HttpError(409, `${sp.name} is leased to ${sp.tenantName} — not bookable for events`);
+    if (!(BOOKABLE_KINDS as readonly string[]).includes(sp.kind)) throw new HttpError(409, `${sp.name} is a ${sp.kind} — not an event space`);
+  };
+
   app.post('/events', { onRequest: [app.requireTenant, app.requireWrite] }, async (req) => {
     const body = createEventSchema.parse(req.body);
     const result = await withTenant(req.ctx, async (tx) => {
+      if (body.spaceId) await assertBookable(tx, body.spaceId);
       const [created] = await tx
         .insert(schema.event)
         .values({
@@ -627,6 +665,10 @@ export async function workspaceRoutes(app: FastifyInstance) {
       await tx.insert(schema.task).values(
         plan.map((p) => ({ tenantId: req.ctx.tenantId!, eventId: created.id, title: p.title, phase: p.phase, team: p.team, targetQty: p.qty ?? null })),
       );
+      // Every event gets its own team chat thread (native mobile messaging).
+      await tx.insert(schema.conversation).values({
+        tenantId: req.ctx.tenantId!, kind: 'event', title: created.name, eventId: created.id,
+      });
       await audit(tx, {
         tenantId: req.ctx.tenantId!, actorId: req.ctx.userId, action: 'event.create',
         entity: 'event', entityId: created.id, after: { name: created.name },
@@ -653,6 +695,7 @@ export async function workspaceRoutes(app: FastifyInstance) {
       const [ev] = await tx.select().from(schema.event).where(eq(schema.event.id, req.params.id));
       if (!ev) throw new HttpError(404, 'Event not found');
       if (!PENDING_STATUSES.includes(ev.status)) throw new HttpError(409, 'This event can only be edited while pending');
+      if (b.spaceId) await assertBookable(tx, b.spaceId);
       const [updated] = await tx.update(schema.event).set({
         ...(b.name !== undefined ? { name: b.name } : {}),
         ...(b.type !== undefined ? { type: b.type } : {}),
@@ -826,6 +869,7 @@ export async function workspaceRoutes(app: FastifyInstance) {
           phase: schema.task.phase,
           team: schema.task.team,
           done: schema.task.done,
+          pinned: schema.task.pinned,
           status: schema.task.status,
           note: schema.task.note,
           assigneeMembershipId: schema.task.assigneeMembershipId,
@@ -865,6 +909,7 @@ export async function workspaceRoutes(app: FastifyInstance) {
             ...(b.status !== undefined ? { status: b.status, done: b.status === 'done' } : {}),
             ...(b.note !== undefined ? { note: b.note } : {}),
             ...(b.assigneeMembershipId !== undefined ? { assigneeMembershipId: b.assigneeMembershipId } : {}),
+            ...(b.pinned !== undefined ? { pinned: b.pinned } : {}),
             updatedByMembershipId: me?.id ?? null,
             updatedAt: new Date(),
           })
@@ -1118,6 +1163,7 @@ export async function workspaceRoutes(app: FastifyInstance) {
           avatarUrl: schema.user.avatarUrl,
           role: schema.membership.role,
           team: schema.membership.team,
+          phone: schema.membership.phone,
           status: schema.membership.status,
           navOverrides: schema.membership.navOverrides,
         })

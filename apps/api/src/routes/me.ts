@@ -5,7 +5,7 @@
  */
 import type { FastifyInstance } from 'fastify';
 import { and, eq } from 'drizzle-orm';
-import type { CrewTeam, TenantSummary } from '@flowchestra/shared';
+import { type CrewTeam, type TenantSummary, updatePhoneSchema } from '@flowchestra/shared';
 import { db, schema, withTenant } from '../db/client.js';
 import { signAccessToken } from '../auth/tokens.js';
 import { HttpError } from '../plugins/auth.js';
@@ -87,4 +87,19 @@ export async function meRoutes(app: FastifyInstance) {
       };
     },
   );
+
+  // Set the signed-in member's own contact number for the active workspace. Surfaced in
+  // the native mobile profile (team directory + in-app calling); not exposed on the web.
+  app.patch('/me/phone', { onRequest: app.requireTenant }, async (req) => {
+    const { phone } = updatePhoneSchema.parse(req.body);
+    return withTenant(req.ctx, async (tx) => {
+      const [m] = await tx
+        .update(schema.membership)
+        .set({ phone, updatedAt: new Date() })
+        .where(and(eq(schema.membership.tenantId, req.ctx.tenantId!), eq(schema.membership.userId, req.ctx.userId)))
+        .returning();
+      if (!m) throw new HttpError(404, 'Membership not found');
+      return { id: m.id, phone: m.phone };
+    });
+  });
 }

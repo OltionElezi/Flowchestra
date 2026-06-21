@@ -41,6 +41,11 @@ export const taskPhaseEnum = pgEnum('task_phase', ['t7', 't2', 'event_day', 'pos
 export const taskStatusEnum = pgEnum('task_status', ['todo', 'in_progress', 'blocked', 'done']);
 export const conflictKindEnum = pgEnum('conflict_kind', ['venue', 'equipment', 'staff']);
 export const conflictStatusEnum = pgEnum('conflict_status', ['open', 'resolved']);
+// Team messaging + native mobile (chat, push, calling).
+export const conversationKindEnum = pgEnum('conversation_kind', ['general', 'event', 'direct']);
+export const devicePlatformEnum = pgEnum('device_platform', ['ios', 'android', 'web']);
+export const callMediaEnum = pgEnum('call_media', ['audio', 'video']);
+export const callStatusEnum = pgEnum('call_status', ['missed', 'completed', 'rejected']);
 
 /* ---- Tenancy & identity ---- */
 export const tenant = pgTable('tenant', {
@@ -81,6 +86,9 @@ export const membership = pgTable(
     userId: uuid('user_id').notNull().references(() => user.id, { onDelete: 'cascade' }),
     role: roleEnum('role').notNull().default('viewer'),
     team: text('team'),
+    // Per-tenant contact number for the team directory + in-app calling (mobile).
+    // On membership (not user) so a person can have a different work number per venue.
+    phone: text('phone'),
     status: membershipStatusEnum('status').notNull().default('active'),
     // Per-user nav/button visibility overrides on top of the role defaults, set by an
     // admin in the permissions panel: { [navId]: true|false }. Empty = pure role rules.
@@ -162,6 +170,13 @@ export const space = pgTable(
     floorLevel: integer('floor_level'),
     unitCode: text('unit_code'),
     tenantName: text('tenant_name'), // occupant/brand in this unit (e.g. "TUTO"), if leased
+    // 3D building view: room placement on the floor plane (grid units). Floor plane is
+    // X/Z with Y up — posZ is depth, NOT screen-vertical. null pos = not yet placed.
+    posX: integer('pos_x'),
+    posZ: integer('pos_z'),
+    sizeW: integer('size_w').default(2),
+    sizeD: integer('size_d').default(2),
+    rotation: integer('rotation').default(0),
     createdAt: ts(),
     updatedAt: tsU(),
   },
@@ -348,6 +363,8 @@ export const task = pgTable(
     assigneeMembershipId: uuid('assignee_membership_id').references(() => membership.id, { onDelete: 'set null' }),
     team: text('team'),
     done: boolean('done').notNull().default(false),
+    // Crew can pin/star important tasks; pinned sort to the top of the mobile My Tasks view.
+    pinned: boolean('pinned').notNull().default(false),
     // Quantitative tasks (e.g. "Relocate 200 chairs"): targetQty is the goal, doneQty the
     // live shared progress crew adjust with +/- (synced over the tenant socket room).
     targetQty: integer('target_qty'),
@@ -404,10 +421,97 @@ export const auditLog = pgTable('audit_log', {
   at: timestamp('at', { withTimezone: true }).defaultNow().notNull(),
 });
 
+/* ---- Team messaging & native mobile (chat · push · calling) ---- */
+// A chat thread within a tenant: one "general" team thread + one per event. All active
+// members of the tenant participate (matches the tenant-wide socket room + notifications).
+export const conversation = pgTable(
+  'conversation',
+  {
+    id: id(),
+    tenantId: uuid('tenant_id').notNull().references(() => tenant.id, { onDelete: 'cascade' }),
+    kind: conversationKindEnum('kind').notNull().default('event'),
+    title: text('title').notNull(),
+    eventId: uuid('event_id').references(() => event.id, { onDelete: 'cascade' }),
+    createdAt: ts(),
+    updatedAt: tsU(),
+  },
+  (t) => ({
+    byTenant: index('conversation_tenant_idx').on(t.tenantId),
+    // One conversation per event (NULL eventId rows — e.g. the general thread — are not
+    // constrained by a partial unique, so the general thread can coexist).
+    eventUq: uniqueIndex('conversation_event_uq').on(t.tenantId, t.eventId),
+  }),
+);
+
+export const message = pgTable(
+  'message',
+  {
+    id: id(),
+    tenantId: uuid('tenant_id').notNull().references(() => tenant.id, { onDelete: 'cascade' }),
+    conversationId: uuid('conversation_id').notNull().references(() => conversation.id, { onDelete: 'cascade' }),
+    senderMembershipId: uuid('sender_membership_id').references(() => membership.id, { onDelete: 'set null' }),
+    body: text('body').notNull(),
+    createdAt: ts(),
+  },
+  (t) => ({
+    byConvo: index('message_convo_idx').on(t.conversationId, t.createdAt),
+    byTenant: index('message_tenant_idx').on(t.tenantId),
+  }),
+);
+
+// Per-member read cursor → drives unread badges (messages newer than lastReadAt).
+export const conversationRead = pgTable(
+  'conversation_read',
+  {
+    id: id(),
+    tenantId: uuid('tenant_id').notNull().references(() => tenant.id, { onDelete: 'cascade' }),
+    conversationId: uuid('conversation_id').notNull().references(() => conversation.id, { onDelete: 'cascade' }),
+    membershipId: uuid('membership_id').notNull().references(() => membership.id, { onDelete: 'cascade' }),
+    lastReadAt: timestamp('last_read_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => ({ uq: uniqueIndex('conversation_read_uq').on(t.conversationId, t.membershipId) }),
+);
+
+// Expo push tokens per member device. Targeted on new messages (and missed calls).
+export const deviceToken = pgTable(
+  'device_token',
+  {
+    id: id(),
+    tenantId: uuid('tenant_id').notNull().references(() => tenant.id, { onDelete: 'cascade' }),
+    membershipId: uuid('membership_id').notNull().references(() => membership.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id').notNull().references(() => user.id, { onDelete: 'cascade' }),
+    expoPushToken: text('expo_push_token').notNull(),
+    platform: devicePlatformEnum('platform').notNull().default('android'),
+    createdAt: ts(),
+    updatedAt: tsU(),
+  },
+  (t) => ({
+    uq: uniqueIndex('device_token_uq').on(t.membershipId, t.expoPushToken),
+    byTenant: index('device_token_tenant_idx').on(t.tenantId),
+  }),
+);
+
+// Call history → powers a "missed call" entry in the mobile notifications center.
+export const callLog = pgTable(
+  'call_log',
+  {
+    id: id(),
+    tenantId: uuid('tenant_id').notNull().references(() => tenant.id, { onDelete: 'cascade' }),
+    callerMembershipId: uuid('caller_membership_id').references(() => membership.id, { onDelete: 'set null' }),
+    calleeMembershipId: uuid('callee_membership_id').references(() => membership.id, { onDelete: 'set null' }),
+    media: callMediaEnum('media').notNull().default('audio'),
+    status: callStatusEnum('status').notNull().default('missed'),
+    startedAt: timestamp('started_at', { withTimezone: true }).defaultNow().notNull(),
+    endedAt: timestamp('ended_at', { withTimezone: true }),
+  },
+  (t) => ({ byTenant: index('call_log_tenant_idx').on(t.tenantId) }),
+);
+
 /** Tables that carry tenant_id and therefore get an RLS policy. */
 export const TENANT_SCOPED_TABLES = [
   'membership', 'shift', 'client', 'floor', 'space', 'asset_type', 'asset', 'asset_location_log',
   'warehouse', 'stock',
   'event_request', 'event', 'quote', 'quote_line', 'reservation',
   'task', 'conflict', 'notification', 'audit_log',
+  'conversation', 'message', 'conversation_read', 'device_token', 'call_log',
 ] as const;

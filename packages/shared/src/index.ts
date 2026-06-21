@@ -84,7 +84,7 @@ export function canTransition(from: EventStatus, to: EventStatus): boolean {
   return EVENT_TRANSITIONS[from]?.includes(to) ?? false;
 }
 
-export const SPACE_KINDS = ['hall', 'corridor', 'entrance', 'outdoor'] as const;
+export const SPACE_KINDS = ['hall', 'corridor', 'entrance', 'outdoor', 'unit'] as const;
 export const ASSET_CATEGORIES = ['seating', 'tables', 'audio', 'video', 'staging', 'misc'] as const;
 export const TASK_PHASES = ['t7', 't2', 'event_day', 'post'] as const;
 export const RESERVATION_STATUS = ['held', 'confirmed', 'released'] as const;
@@ -158,11 +158,23 @@ export const updateMemberSchema = z
     team: z.enum(CREW_TEAMS).nullable().optional(),
     // Per-user menu/button visibility overrides on top of the role (admin-set).
     navOverrides: z.record(z.boolean()).optional(),
+    // Per-tenant contact number (team directory + in-app calling).
+    phone: z.string().max(60).nullable().optional(),
   })
-  .refine((b) => b.role !== undefined || b.status !== undefined || b.navOverrides !== undefined || b.team !== undefined, {
-    message: 'Provide role, status, team and/or navOverrides',
-  });
+  .refine(
+    (b) =>
+      b.role !== undefined ||
+      b.status !== undefined ||
+      b.navOverrides !== undefined ||
+      b.team !== undefined ||
+      b.phone !== undefined,
+    { message: 'Provide role, status, team, phone and/or navOverrides' },
+  );
 export type UpdateMemberInput = z.infer<typeof updateMemberSchema>;
+
+/** Update the signed-in member's own contact number (native mobile profile). */
+export const updatePhoneSchema = z.object({ phone: z.string().max(60).nullable() });
+export type UpdatePhoneInput = z.infer<typeof updatePhoneSchema>;
 
 /* ------------------------------------------------------------------ */
 /* Shifts, task tracking, AI work-splitting (operations)               */
@@ -183,6 +195,8 @@ export const taskUpdateSchema = z
     status: z.enum(TASK_STATUSES).optional(),
     note: z.string().max(1000).nullable().optional(),
     assigneeMembershipId: z.string().uuid().nullable().optional(),
+    // Crew can pin/star a task; pinned sort first in the mobile My Tasks view.
+    pinned: z.boolean().optional(),
   })
   .refine((b) => Object.keys(b).length > 0, { message: 'Provide a field to update' });
 
@@ -203,10 +217,11 @@ export const splitApplySchema = z.object({
 /* ------------------------------------------------------------------ */
 export const clientSchema = z.object({
   name: z.string().min(1).max(160),
-  contactName: z.string().max(160).optional(),
-  contactEmail: z.string().email().optional().or(z.literal('')),
-  phone: z.string().max(60).optional(),
-  notes: z.string().max(2000).optional(),
+  // Nullable so the edit form can clear a field (it sends null for blanks).
+  contactName: z.string().max(160).nullable().optional(),
+  contactEmail: z.string().email().nullable().optional().or(z.literal('')),
+  phone: z.string().max(60).nullable().optional(),
+  notes: z.string().max(2000).nullable().optional(),
 });
 
 export const eventScheduleSchema = z.object({
@@ -320,6 +335,24 @@ export const roomSchema = z.object({
   hourlyPrice: priceField,
   color: z.string().max(20).nullable().optional(),
   features: z.array(z.string().max(40)).max(20).optional(),
+  // 3D building-view placement on the floor plane (grid units; posZ = depth).
+  posX: z.number().int().nullable().optional(),
+  posZ: z.number().int().nullable().optional(),
+  sizeW: z.number().int().positive().max(20).optional(),
+  sizeD: z.number().int().positive().max(20).optional(),
+  rotation: z.number().int().optional(),
+});
+
+// Bulk-save room positions for the 3D building view (the "Generate layout" action).
+export const layoutSchema = z.object({
+  rooms: z.array(z.object({
+    id: z.string().uuid(),
+    posX: z.number().int(),
+    posZ: z.number().int(),
+    sizeW: z.number().int().positive().max(20).optional(),
+    sizeD: z.number().int().positive().max(20).optional(),
+    rotation: z.number().int().optional(),
+  })).min(1).max(200),
 });
 
 /** ~100 lucide-react icon keys offered for products in the inventory icon picker.
@@ -367,6 +400,10 @@ export interface TenantSummary {
 export const channels = {
   tenant: (tenantId: string) => `tenant:${tenantId}`,
   membership: (membershipId: string) => `membership:${membershipId}`,
+  // Call signaling room is scoped by tenant AND membership so a different tenant can
+  // never deliver a call to a member, even if it guesses the membership id. The server
+  // always builds the target room from the SENDER's tenant, so cross-tenant relay fails.
+  memberCall: (tenantId: string, membershipId: string) => `call:${tenantId}:${membershipId}`,
 };
 
 export const REALTIME_EVENTS = {
@@ -375,4 +412,31 @@ export const REALTIME_EVENTS = {
   notification: 'notification.created',
   conflictOpened: 'conflict.opened',
   taskChanged: 'task.changed',
+  messageCreated: 'message.created',
 } as const;
+
+/** 1:1 call signaling relayed over the socket to the callee's membership room.
+ *  The server is a dumb relay — peers exchange SDP/ICE; no media touches the API. */
+export const CALL_EVENTS = {
+  invite: 'call.invite',
+  answer: 'call.answer',
+  iceCandidate: 'call.ice-candidate',
+  reject: 'call.reject',
+  end: 'call.end',
+} as const;
+
+/* ------------------------------------------------------------------ */
+/* Team messaging (native mobile)                                      */
+/* ------------------------------------------------------------------ */
+export const CONVERSATION_KINDS = ['general', 'event', 'direct'] as const;
+export type ConversationKind = (typeof CONVERSATION_KINDS)[number];
+
+export const sendMessageSchema = z.object({ body: z.string().min(1).max(4000) });
+export type SendMessageInput = z.infer<typeof sendMessageSchema>;
+
+/** Register an Expo push token for the signed-in member's device. */
+export const registerDeviceSchema = z.object({
+  expoPushToken: z.string().min(1).max(255),
+  platform: z.enum(['ios', 'android', 'web']).default('android'),
+});
+export type RegisterDeviceInput = z.infer<typeof registerDeviceSchema>;

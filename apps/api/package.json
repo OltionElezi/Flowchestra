@@ -13,6 +13,7 @@
     "db:seed": "tsx src/db/seed.ts",
     "bots": "tsx src/bots/run.ts",
     "bots:watch": "tsx src/bots/run.ts --watch 12",
+    "bots:mobile": "tsx src/bots/mobile-sim.ts",
     "ai:eval": "tsx src/ai/eval.ts"
   },
   "dependencies": {

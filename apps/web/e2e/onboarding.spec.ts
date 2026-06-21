@@ -10,7 +10,7 @@ test('a new business registers and onboards via AI', async ({ page }) => {
   page.on('response', (r) => { if (r.url().includes(':4000') && r.status() >= 400) errors.push(`HTTP ${r.status()} ${new URL(r.url()).pathname}`); });
 
   await registerBuilding(page, `AI Hotel ${Date.now()}`); // lands on the onboarding wizard
-  await page.getByRole('button', { name: 'Use the example' }).click();
+  await page.getByRole('button', { name: 'Use the Pyramid example' }).click();
   await page.getByRole('button', { name: 'Analyze with AI' }).click();
 
   await expect(page.getByText('Proposed spaces')).toBeVisible({ timeout: 25000 });

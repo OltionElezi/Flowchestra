@@ -6,6 +6,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import type { Role, CrewTeam, TenantSummary } from '@flowchestra/shared';
 import { api, tokens } from '../lib/api';
+import { postSession, postSessionCleared } from '../lib/nativeBridge';
 
 interface MeUser { id: string; email: string; name: string; avatarUrl: string | null; isPlatformAdmin?: boolean }
 interface ActiveTenant { id: string; name: string; slug: string; currency: string; timezone: string }
@@ -64,7 +65,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setRole(res.role);
     setTeam((res as { team?: CrewTeam | null }).team ?? null);
     localStorage.setItem('fc_last_tenant', id);
-    await loadMe(); // refresh per-tenant nav overrides for the newly active workspace
+    const me = await loadMe(); // refresh per-tenant nav overrides for the newly active workspace
+    // Hand the tenant-scoped session to the native shell (no-op in a browser).
+    postSession({
+      access: res.access, refresh: tokens.refresh, tenantId: id, role: res.role,
+      userId: me.user.id, name: me.user.name, email: me.user.email, avatarUrl: me.user.avatarUrl,
+    });
   }, [loadMe]);
 
   // Restore session from a stored refresh token on first load.
@@ -117,6 +123,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem('fc_last_tenant', res.tenant.id);
     const me = await loadMe(); // populate the workspace switcher
     setTenants(me.tenants);
+    postSession({
+      access: res.access, refresh: tokens.refresh, tenantId: res.tenant.id, role: res.role,
+      userId: res.user.id, name: res.user.name, email: res.user.email, avatarUrl: res.user.avatarUrl,
+    });
   }, [loadMe]);
 
   const logout = useCallback(async () => {
@@ -125,6 +135,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     tokens.setAccess(null);
     tokens.setRefresh(null);
     setUser(null); setTenants([]); setActiveTenant(null); setRole(null); setTeam(null);
+    postSessionCleared(); // tell the native shell the session ended (no-op in a browser)
   }, []);
 
   return (

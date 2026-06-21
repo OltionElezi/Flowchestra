@@ -201,6 +201,41 @@ export function buildScenarios(bots: Bots): Scenario[] {
       assert(r.body.totals.floors >= 1, 'has a floor');
     }),
 
+    /* ---------------- 3D building view (demo + room positions) ---------------- */
+    S('Building3D', 'pyramid demo creates floors + rooms with companies and positions', async () => {
+      const b = new Bot('p3d'); await b.registerBuilding(`P3D ${uniq()}`, email(), PASS);
+      const r = await b.post<{ floors: number; rooms: number }>('/onboarding/pyramid-demo', {});
+      assertStatus(r, 200, 'demo created');
+      assert(r.body.floors >= 4, 'has ≥4 floors');
+      const floors = (await b.get<{ level: number }[]>('/floors')).body;
+      assert([-1, 0, 3].every((lv) => floors.some((f) => f.level === lv)), 'levels -1/0/3 present');
+      const rooms = (await b.get<{ tenantName: string | null; posX: number | null; posZ: number | null }[]>('/spaces')).body;
+      assert(rooms.some((s) => s.tenantName === 'SDA'), 'SDA company room exists');
+      assert(rooms.some((s) => s.tenantName === 'Segafredo'), 'Segafredo room exists');
+      assert(rooms.every((s) => s.posX != null && s.posZ != null), 'every demo room is positioned');
+    }),
+    S('Building3D', 'pyramid demo is idempotent (skips without reset)', async () => {
+      const b = new Bot('p3d'); await b.registerBuilding(`P3D ${uniq()}`, email(), PASS);
+      await b.post('/onboarding/pyramid-demo', {});
+      const before = (await b.get<unknown[]>('/floors')).body.length;
+      const again = await b.post<{ skipped?: boolean }>('/onboarding/pyramid-demo', {});
+      assert(again.body.skipped === true, 'second call skipped');
+      assertEq((await b.get<unknown[]>('/floors')).body.length, before, 'floor count unchanged');
+      assertStatus(await b.post('/onboarding/pyramid-demo', { reset: true }), 200, 'reset recreates');
+    }),
+    S('Building3D', 'room position persists (single PATCH) + bulk layout', async () => {
+      const b = new Bot('p3d'); await b.registerBuilding(`P3D ${uniq()}`, email(), PASS);
+      const fl = (await b.post<{ id: string }>('/floors', { name: 'G', level: 0, capacity: 0 })).body;
+      const r1 = (await b.post<{ id: string }>('/spaces', { name: 'R1', kind: 'unit', capacity: 30, floorId: fl.id })).body;
+      const r2 = (await b.post<{ id: string }>('/spaces', { name: 'R2', kind: 'unit', capacity: 20, floorId: fl.id })).body;
+      assertStatus(await b.patch(`/spaces/${r1.id}`, { posX: 4, posZ: -2 }), 200, 'single move');
+      assertStatus(await b.patch('/spaces/layout', { rooms: [{ id: r1.id, posX: 1, posZ: 1 }, { id: r2.id, posX: -3, posZ: 5 }] }), 200, 'bulk layout');
+      const spaces = (await b.get<{ id: string; posX: number | null; posZ: number | null }[]>('/spaces')).body;
+      const a = spaces.find((s) => s.id === r1.id)!; const c = spaces.find((s) => s.id === r2.id)!;
+      assert(a.posX === 1 && a.posZ === 1, 'r1 at bulk pos');
+      assert(c.posX === -3 && c.posZ === 5, 'r2 at bulk pos');
+    }),
+
     S('Operations', 'room colour + unassign from floor (floorId null)', async () => {
       const b = new Bot('clr'); await b.registerBuilding(`Clr ${uniq()}`, email(), PASS);
       const fl = (await b.post<{ id: string }>('/floors', { name: 'G', level: 0, capacity: 100 })).body;
@@ -389,6 +424,86 @@ export function buildScenarios(bots: Bots): Scenario[] {
       assertStatus(wo, 200, 'workorder pdf'); assert(typeof wo.body === 'string' && wo.body.startsWith('%PDF'), 'work order is a PDF');
     }),
 
+    /* ---------------- Messaging (native mobile chat) ---------------- */
+    S('Messaging', 'general team conversation is seeded at registration', async () => {
+      const b = new Bot('gen'); await b.registerBuilding(`Gen ${uniq()}`, email(), PASS);
+      const r = await b.get<{ kind: string }[]>('/conversations');
+      assertStatus(r, 200, '/conversations');
+      assert(r.body.some((c) => c.kind === 'general'), 'general thread present');
+    }),
+    S('Messaging', 'creating an event spins up its event conversation', async () => {
+      const b = new Bot('ev'); await b.registerBuilding(`Ev ${uniq()}`, email(), PASS);
+      const { room } = await provisionBuilding(b);
+      const ev = await b.post<{ id: string }>('/events', { name: 'Chat ev', attendees: 40, spaceId: room.id });
+      const r = await b.get<{ kind: string; eventId: string | null }[]>('/conversations');
+      assert(r.body.some((c) => c.kind === 'event' && c.eventId === ev.body.id), 'event conversation auto-created');
+    }),
+    S('Messaging', 'post a message, read it back with the sender name', async () => {
+      const b = new Bot('post'); await b.registerBuilding(`Post ${uniq()}`, email(), PASS);
+      const { room } = await provisionBuilding(b);
+      const ev = await b.post<{ id: string }>('/events', { name: 'Chat post', attendees: 30, spaceId: room.id });
+      const convo = (await b.get<{ id: string; eventId: string | null }[]>('/conversations')).body.find((c) => c.eventId === ev.body.id)!;
+      const sent = await b.post<{ id: string; body: string }>(`/conversations/${convo.id}/messages`, { body: 'Setup at 9am.' });
+      assertStatus(sent, 200, 'post message');
+      const list = await b.get<{ id: string; body: string; senderName: string }[]>(`/conversations/${convo.id}/messages`);
+      const found = list.body.find((m) => m.id === sent.body.id);
+      assert(!!found && found.body.includes('Setup at 9am'), 'message persisted');
+      assert(!!found && found.senderName.length > 0, 'sender name joined onto the message');
+    }),
+    S('Messaging', 'unread increments for a teammate, then clears on read', async () => {
+      const b = new Bot('host'); await b.registerBuilding(`Chat ${uniq()}`, email(), PASS);
+      const { room } = await provisionBuilding(b);
+      const mateEmail = email();
+      await b.post('/members', { email: mateEmail, name: 'Mate', role: 'crew', password: PASS });
+      const mate = new Bot('mate'); await mate.login(mateEmail, PASS);
+      await mate.switchTo((await mate.get<{ tenants: { slug: string }[] }>('/me')).body.tenants[0].slug);
+      const ev = await b.post<{ id: string }>('/events', { name: 'Chat unread', attendees: 30, spaceId: room.id });
+      const convo = (await b.get<{ id: string; eventId: string | null }[]>('/conversations')).body.find((c) => c.eventId === ev.body.id)!;
+      await b.post(`/conversations/${convo.id}/messages`, { body: 'Ping for the unread test' });
+      const before = await mate.get<{ id: string; unread: number }[]>('/conversations');
+      assert((before.body.find((c) => c.id === convo.id)?.unread ?? 0) >= 1, 'teammate sees an unread message');
+      assertStatus(await mate.post(`/conversations/${convo.id}/messages`, { body: 'On it.' }), 200, 'crew can chat (not write-gated)');
+      assertStatus(await mate.post(`/conversations/${convo.id}/read`), 200, 'mark read');
+      const after = await mate.get<{ id: string; unread: number }[]>('/conversations');
+      assertEq(after.body.find((c) => c.id === convo.id)?.unread ?? 0, 0, 'unread cleared after read');
+    }),
+    S('Messaging', 'one building cannot see another building\'s conversations (RLS)', async () => {
+      const a = new Bot('A'); await a.registerBuilding(`CA ${uniq()}`, email(), PASS);
+      const b = new Bot('B'); await b.registerBuilding(`CB ${uniq()}`, email(), PASS);
+      const aIds = new Set((await a.get<{ id: string }[]>('/conversations')).body.map((c) => c.id));
+      const bConvos = (await b.get<{ id: string }[]>('/conversations')).body;
+      assert(bConvos.length > 0 && bConvos.every((c) => !aIds.has(c.id)), 'B sees none of A\'s conversations');
+    }),
+
+    /* ---------------- Mobile (devices · task pinning · contact phone) ---------------- */
+    S('Mobile', 'register then remove an Expo push token (idempotent upsert)', async () => {
+      const b = new Bot('dev'); await b.registerBuilding(`Dev ${uniq()}`, email(), PASS);
+      const token = `ExponentPushToken[${uniq()}]`;
+      const r1 = await b.post<{ id: string }>('/devices', { expoPushToken: token, platform: 'android' });
+      assertStatus(r1, 200, 'register device');
+      const r2 = await b.post<{ id: string }>('/devices', { expoPushToken: token, platform: 'android' });
+      assertEq(r2.body.id, r1.body.id, 'same token upserts to one row (no duplicate)');
+      assertStatus(await b.del(`/devices?expoPushToken=${encodeURIComponent(token)}`), 200, 'remove device');
+    }),
+    S('Mobile', 'pin a task, see it persisted', async () => {
+      const b = new Bot('pin'); await b.registerBuilding(`Pin ${uniq()}`, email(), PASS);
+      const { room } = await provisionBuilding(b);
+      const ev = await b.post<{ id: string }>('/events', { name: 'Pin ev', attendees: 30, spaceId: room.id });
+      const first = (await b.get<{ id: string; pinned: boolean }[]>(`/events/${ev.body.id}/tasks`)).body[0];
+      assert(first.pinned === false, 'task starts unpinned');
+      assertEq((await b.patch<{ pinned: boolean }>(`/tasks/${first.id}`, { pinned: true })).body.pinned, true, 'task pinned');
+      const reread = await b.get<{ id: string; pinned: boolean }[]>(`/events/${ev.body.id}/tasks`);
+      assertEq(reread.body.find((t) => t.id === first.id)?.pinned, true, 'pin persisted');
+    }),
+    S('Mobile', 'set my contact phone, visible in the team directory', async () => {
+      const b = new Bot('ph'); const e = email(); await b.registerBuilding(`Ph ${uniq()}`, e, PASS);
+      const r = await b.patch<{ phone: string }>('/me/phone', { phone: '+355 69 123 4567' });
+      assertStatus(r, 200, 'set phone');
+      assertEq(r.body.phone, '+355 69 123 4567', 'phone saved on my membership');
+      const members = await b.get<{ email: string; phone: string | null }[]>('/members');
+      assertEq(members.body.find((m) => m.email === e.toLowerCase())?.phone, '+355 69 123 4567', 'phone shows in the team directory');
+    }),
+
     /* ---------------- Realtime ---------------- */
     S('Realtime', 'tenant room receives event.changed on transition', async () => {
       const b = new Bot('rt'); await b.registerBuilding(`Rt ${uniq()}`, email(), PASS);
@@ -419,6 +534,99 @@ export function buildScenarios(bots: Bots): Scenario[] {
         });
         assert(rejected, 'unauthenticated socket refused');
       } finally { socket.disconnect(); }
+    }),
+
+    /* ---------------- Booking rules (leased business rooms ≠ event rooms) ---------------- */
+    S('Booking', 'leased units excluded from /match; halls are offered', async () => {
+      const b = new Bot('bk'); await b.registerBuilding(`Bk ${uniq()}`, email(), PASS);
+      await b.post('/onboarding/pyramid-demo', {});
+      const spaces = (await b.get<{ id: string; kind: string; tenantName: string | null }[]>('/spaces')).body;
+      const leasedIds = new Set(spaces.filter((s) => s.tenantName).map((s) => s.id));
+      const hall = spaces.find((s) => s.kind === 'hall' && !s.tenantName)!;
+      assert(!!hall, 'demo has a bookable hall');
+      const matches = (await b.post<{ matches: { spaceId: string }[] }>('/match', { attendees: 50 })).body.matches;
+      assert(matches.length > 0, 'match returns bookable spaces');
+      assert(matches.every((m) => !leasedIds.has(m.spaceId)), 'no leased unit appears in matches');
+      assert(matches.some((m) => m.spaceId === hall.id), 'a hall is offered');
+    }),
+    S('Booking', 'cannot create or move an event into a leased room', async () => {
+      const b = new Bot('bk'); await b.registerBuilding(`Bk ${uniq()}`, email(), PASS);
+      await b.post('/onboarding/pyramid-demo', {});
+      const spaces = (await b.get<{ id: string; kind: string; tenantName: string | null }[]>('/spaces')).body;
+      const leased = spaces.find((s) => s.tenantName)!;
+      const hall = spaces.find((s) => s.kind === 'hall' && !s.tenantName)!;
+      assertStatus(await b.post('/events', { name: 'X', attendees: 30, spaceId: leased.id }), 409, 'leased room rejected on create');
+      const ev = await b.post<{ id: string }>('/events', { name: 'Hall ev', attendees: 30, spaceId: hall.id });
+      assertStatus(ev, 200, 'hall booking allowed');
+      assertStatus(await b.patch(`/events/${ev.body.id}`, { spaceId: leased.id }), 409, 'cannot move an event into a leased room');
+    }),
+
+    /* ---------------- Endpoint coverage (reads · CRUD · settings · auth) ---------------- */
+    S('Coverage', 'event list + status filter', async () => {
+      const b = new Bot('cov'); await b.registerBuilding(`Cov ${uniq()}`, email(), PASS);
+      const { room } = await provisionBuilding(b);
+      const ev = await b.post<{ id: string }>('/events', { name: 'L', attendees: 20, spaceId: room.id });
+      const all = await b.get<{ id: string }[]>('/events');
+      assertStatus(all, 200, '/events');
+      assert(all.body.some((e) => e.id === ev.body.id), 'event appears in list');
+      const filtered = await b.get<{ id: string; status: string }[]>('/events?status=review');
+      assert(filtered.body.every((e) => e.status === 'review'), 'status filter applied');
+    }),
+    S('Coverage', 'read endpoints respond (dashboard/availability/analytics/assets/notifications/conflicts/tasks/quotes)', async () => {
+      const b = new Bot('cov'); await b.registerBuilding(`Cov ${uniq()}`, email(), PASS);
+      await provisionBuilding(b);
+      for (const path of ['/dashboard', '/availability', '/analytics', '/assets', '/notifications', '/conflicts', '/conflicts/scan', '/tasks', '/quotes']) {
+        assertStatus(await b.get(path), 200, path);
+      }
+    }),
+    S('Coverage', 'task progress counter responds + clamps', async () => {
+      const b = new Bot('cov'); await b.registerBuilding(`Cov ${uniq()}`, email(), PASS);
+      const { room } = await provisionBuilding(b);
+      const ev = await b.post<{ id: string }>('/events', { name: 'P', attendees: 20, spaceId: room.id });
+      const tasks = (await b.get<{ id: string; doneQty: number }[]>(`/events/${ev.body.id}/tasks`)).body;
+      const r = await b.patch<{ doneQty: number }>(`/tasks/${tasks[0].id}/progress`, { delta: 1 });
+      assertStatus(r, 200, 'progress bump');
+      assert(typeof r.body.doneQty === 'number' && r.body.doneQty >= 0, 'doneQty clamped ≥ 0');
+    }),
+    S('Coverage', 'workspace settings update (PATCH /tenant)', async () => {
+      const b = new Bot('cov'); await b.registerBuilding(`Cov ${uniq()}`, email(), PASS);
+      const r = await b.patch<{ name: string }>('/tenant', { name: `Renamed ${uniq()}`, accent: '#123abc' });
+      assertStatus(r, 200, 'patch tenant');
+      assert(r.body.name.startsWith('Renamed'), 'name updated');
+    }),
+    S('Coverage', 'delete a shift', async () => {
+      const b = new Bot('cov'); await b.registerBuilding(`Cov ${uniq()}`, email(), PASS);
+      const m = await b.post<{ id: string }>('/members', { email: email(), name: 'W', role: 'crew', password: PASS });
+      const sh = await b.post<{ id: string }>('/shifts', { membershipId: m.body.id, startsAt: '2026-10-15T08:00:00.000Z', endsAt: '2026-10-15T16:00:00.000Z' });
+      assertStatus(await b.del(`/shifts/${sh.body.id}`), 200, 'delete shift');
+      assertEq((await b.get<unknown[]>('/shifts')).body.length, 0, 'shift removed');
+    }),
+    S('Coverage', 'CRUD deletes (space/floor/product/warehouse) + 404 on re-delete', async () => {
+      const b = new Bot('cov'); await b.registerBuilding(`Cov ${uniq()}`, email(), PASS);
+      const fl = (await b.post<{ id: string }>('/floors', { name: 'D', level: 9, capacity: 0 })).body;
+      const sp = (await b.post<{ id: string }>('/spaces', { name: 'DR', kind: 'hall', capacity: 10, floorId: fl.id })).body;
+      const wh = (await b.post<{ id: string }>('/warehouses', { name: 'DW' })).body;
+      const pr = (await b.post<{ id: string }>('/products', { name: 'DP', category: 'misc', icon: 'box' })).body;
+      assertStatus(await b.del(`/spaces/${sp.id}`), 200, 'del space');
+      assertStatus(await b.del(`/floors/${fl.id}`), 200, 'del floor');
+      assertStatus(await b.del(`/products/${pr.id}`), 200, 'del product');
+      assertStatus(await b.del(`/warehouses/${wh.id}`), 200, 'del warehouse');
+      assertStatus(await b.del(`/floors/${fl.id}`), 404, 're-deleting a floor → 404');
+    }),
+    S('Coverage', 'onboarding plan + apply persists spaces', async () => {
+      const b = new Bot('cov'); await b.registerBuilding(`Cov ${uniq()}`, email(), PASS);
+      const plan = await b.post<{ spaces: unknown[] }>('/onboarding/plan', { description: 'A hotel with a grand ballroom for 300 and two meeting rooms for 40.' });
+      assertStatus(plan, 200, 'plan');
+      assert(Array.isArray(plan.body.spaces), 'plan returns spaces');
+      const name = `Applied Hall ${uniq()}`;
+      assertStatus(await b.post('/onboarding/apply', { spaces: [{ name, kind: 'hall', capacity: 120, floor: 'G' }] }), 200, 'apply');
+      assert((await b.get<{ name: string }[]>('/spaces')).body.some((s) => s.name === name), 'applied space persisted');
+    }),
+    S('Coverage', 'logout revokes the refresh token', async () => {
+      const b = new Bot('cov'); const e = email(); await b.registerBuilding(`Cov ${uniq()}`, e, PASS);
+      const refresh = b.refresh;
+      assertStatus(await b.post('/auth/logout', { refresh }), 200, 'logout');
+      assertStatus(await new Bot('x').post('/auth/refresh', { refresh }), 401, 'revoked refresh rejected');
     }),
 
     /* Touch the makeBots fixture so it stays exercised. */

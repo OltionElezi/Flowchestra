@@ -19,10 +19,16 @@
     "db:generate": "npm run db:generate --workspace apps/api",
     "db:migrate": "npm run db:migrate --workspace apps/api",
     "db:seed": "npm run db:seed --workspace apps/api",
+    "test:bots": "npm run bots -w @flowchestra/api",
+    "test:e2e": "npm run test:e2e -w @flowchestra/web",
+    "test:agents": "npm run test:bots && npm run test:e2e",
     "setup": "npm install && npm run infra:up && npm run db:generate && npm run db:migrate && npm run db:seed"
   },
   "devDependencies": {
     "npm-run-all": "^4.1.5"
+  },
+  "overrides": {
+    "@types/three": "0.184.1"
   },
   "engines": {
     "node": ">=20"

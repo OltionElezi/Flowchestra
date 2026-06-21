@@ -80,6 +80,7 @@ export const membership = pgTable(
     tenantId: uuid('tenant_id').notNull().references(() => tenant.id, { onDelete: 'cascade' }),
     userId: uuid('user_id').notNull().references(() => user.id, { onDelete: 'cascade' }),
     role: roleEnum('role').notNull().default('viewer'),
+    team: text('team'),
     status: membershipStatusEnum('status').notNull().default('active'),
     // Per-user nav/button visibility overrides on top of the role defaults, set by an
     // admin in the permissions panel: { [navId]: true|false }. Empty = pure role rules.
@@ -347,6 +348,10 @@ export const task = pgTable(
     assigneeMembershipId: uuid('assignee_membership_id').references(() => membership.id, { onDelete: 'set null' }),
     team: text('team'),
     done: boolean('done').notNull().default(false),
+    // Quantitative tasks (e.g. "Relocate 200 chairs"): targetQty is the goal, doneQty the
+    // live shared progress crew adjust with +/- (synced over the tenant socket room).
+    targetQty: integer('target_qty'),
+    doneQty: integer('done_qty').notNull().default(0),
     // Richer tracking for shift handover: status + a handover note + who last touched it.
     status: taskStatusEnum('status').notNull().default('todo'),
     note: text('note'),

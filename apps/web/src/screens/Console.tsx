@@ -15,6 +15,7 @@ import { Inventory } from './Inventory';
 import { Building } from './Building';
 import { Floors } from './Floors';
 import { Planner } from './Planner';
+import { MyTasks } from './MyTasks';
 import { Clients } from './Clients';
 import { Billing } from './Billing';
 import { Audit } from './Audit';
@@ -27,19 +28,21 @@ import type { Role } from '@flowchestra/shared';
 // crew > viewer (owner is a legacy alias of admin). Write actions inside a screen are
 // gated separately by role.
 const ALL: Role[] = ['owner', 'admin', 'ops', 'crew', 'viewer'];
-const MANAGE: Role[] = ['owner', 'admin'];
+// Crew live entirely on the My Tasks floor board — every other panel is staff-only.
+const STAFF: Role[] = ['owner', 'admin', 'ops', 'viewer'];
 const NAV = [
-  { id: 'dashboard', label: 'Mission Control', roles: ALL },
+  { id: 'dashboard', label: 'Mission Control', roles: STAFF },
   { id: 'intake', label: 'New Request', roles: ['owner', 'admin', 'ops'] as Role[] },
-  { id: 'calendar', label: 'Calendar', roles: ALL },
-  { id: 'building', label: 'Building', roles: ALL },
-  { id: 'floors', label: 'Floors & Rooms', roles: MANAGE },
-  { id: 'inventory', label: 'Inventory', roles: ALL },
+  { id: 'calendar', label: 'Calendar', roles: STAFF },
+  { id: 'building', label: 'Building', roles: STAFF },
+  { id: 'floors', label: 'Floors & Rooms', roles: ['owner', 'admin'] as Role[] },
+  { id: 'inventory', label: 'Inventory', roles: STAFF },
   { id: 'clients', label: 'Clients', roles: ['owner', 'admin', 'ops'] as Role[] },
-  { id: 'planner', label: 'Operations', roles: ALL },
-  { id: 'billing', label: 'Billing', roles: MANAGE },
-  { id: 'audit', label: 'Audit Log', roles: MANAGE },
-  { id: 'settings', label: 'Settings & Team', roles: ALL },
+  { id: 'planner', label: 'Operations', roles: STAFF },
+  { id: 'mytasks', label: 'My Tasks', roles: ALL },
+  { id: 'billing', label: 'Billing', roles: ['owner', 'admin'] as Role[] },
+  { id: 'audit', label: 'Audit Log', roles: ['owner', 'admin'] as Role[] },
+  { id: 'settings', label: 'Settings & Team', roles: STAFF },
 ] as const;
 type ScreenId = (typeof NAV)[number]['id'];
 
@@ -57,7 +60,7 @@ export function Console() {
   });
   // If the active screen isn't in this role's panel (e.g. after switching workspace to a
   // lower role), fall back to Mission Control.
-  const activeScreen: ScreenId = nav.some((n) => n.id === screen) ? screen : 'dashboard';
+  const activeScreen: ScreenId = nav.some((n) => n.id === screen) ? screen : ((nav[0]?.id ?? 'dashboard') as ScreenId);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [socket, setSocket] = useState<Socket | null>(null);
 
@@ -167,6 +170,7 @@ export function Console() {
           {activeScreen === 'inventory' && <Inventory />}
           {activeScreen === 'clients' && <Clients />}
           {activeScreen === 'planner' && <Planner />}
+          {activeScreen === 'mytasks' && <MyTasks socket={socket} />}
           {activeScreen === 'billing' && <Billing />}
           {activeScreen === 'audit' && <Audit />}
           {activeScreen === 'settings' && <Settings />}

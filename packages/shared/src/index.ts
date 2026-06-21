@@ -13,6 +13,9 @@ import { z } from 'zod';
 export const ROLES = ['owner', 'admin', 'ops', 'crew', 'viewer'] as const;
 export type Role = (typeof ROLES)[number];
 
+export const CREW_TEAMS = ['av', 'floor', 'foh', 'coordination', 'cleaning'] as const;
+export type CrewTeam = (typeof CREW_TEAMS)[number];
+
 /** Roles permitted to mutate operational data (events, reservations, tasks). */
 export const WRITE_ROLES: Role[] = ['owner', 'admin', 'ops'];
 
@@ -141,6 +144,10 @@ export const inviteMemberSchema = z.object({
   email: z.string().email(),
   name: z.string().min(1).max(120).optional(),
   role: z.enum(ROLES).default('viewer'),
+  team: z.enum(CREW_TEAMS).nullable().optional(),
+  // Login password for a brand-new user. Ignored when the email already has an account
+  // (an admin must not silently reset an existing user's password).
+  password: z.string().min(8).max(128).optional(),
 });
 export type InviteMemberInput = z.infer<typeof inviteMemberSchema>;
 
@@ -148,11 +155,12 @@ export const updateMemberSchema = z
   .object({
     role: z.enum(ROLES).optional(),
     status: z.enum(MEMBERSHIP_STATUS).optional(),
+    team: z.enum(CREW_TEAMS).nullable().optional(),
     // Per-user menu/button visibility overrides on top of the role (admin-set).
     navOverrides: z.record(z.boolean()).optional(),
   })
-  .refine((b) => b.role !== undefined || b.status !== undefined || b.navOverrides !== undefined, {
-    message: 'Provide role, status and/or navOverrides',
+  .refine((b) => b.role !== undefined || b.status !== undefined || b.navOverrides !== undefined || b.team !== undefined, {
+    message: 'Provide role, status, team and/or navOverrides',
   });
 export type UpdateMemberInput = z.infer<typeof updateMemberSchema>;
 
@@ -341,6 +349,7 @@ export interface AccessClaims {
   email: string;
   tenant_id: string | null; // active tenant; null until a workspace is chosen
   role: Role | null;
+  team: CrewTeam | null;
   platform_admin?: boolean; // true for platform superadmins (cross-tenant back-office)
 }
 
@@ -350,6 +359,7 @@ export interface TenantSummary {
   slug: string;
   plan: string;
   role: Role;
+  team: CrewTeam | null;
   accent: string | null;
 }
 
@@ -364,4 +374,5 @@ export const REALTIME_EVENTS = {
   reservationChanged: 'reservation.changed',
   notification: 'notification.created',
   conflictOpened: 'conflict.opened',
+  taskChanged: 'task.changed',
 } as const;

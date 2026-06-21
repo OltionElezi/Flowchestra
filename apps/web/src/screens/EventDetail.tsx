@@ -31,6 +31,9 @@ interface Detail {
 }
 
 const PHASES: [string, string][] = [['t7', 'T-7 days'], ['t2', 'T-2 days'], ['event_day', 'Event day'], ['post', 'Post-event']];
+const TEAM_LABEL: Record<string, string> = {
+  av: 'AV', floor: 'Floor', foh: 'Front of house', coordination: 'Coordination', cleaning: 'Cleaning',
+};
 const STATUS_LABEL: Record<EventStatus, string> = {
   inquiry: 'Inquiry', review: 'In review', proposal: 'Proposal sent', approved: 'Approved', scheduled: 'Scheduled',
   setup: 'In setup', live: 'Live', completed: 'Completed', declined: 'Declined', cancelled: 'Cancelled',
@@ -285,7 +288,7 @@ export function EventDetail({ id, onBack }: { id: string; onBack: () => void }) 
                 <label key={t.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 0', cursor: canWrite ? 'pointer' : 'default' }}>
                   <input type="checkbox" checked={t.done} disabled={!canWrite || busy} onChange={() => toggleTask(t)} />
                   <span style={{ fontSize: 'var(--text-sm)', color: t.done ? 'var(--text-faint)' : 'var(--text-strong)', textDecoration: t.done ? 'line-through' : 'none' }}>{t.title}</span>
-                  {t.team && <span style={{ marginLeft: 'auto', fontFamily: 'var(--font-mono)', fontSize: 'var(--text-2xs)', color: 'var(--text-muted)' }}>{t.team}</span>}
+                  {t.team && <span style={{ marginLeft: 'auto', fontFamily: 'var(--font-mono)', fontSize: 'var(--text-2xs)', color: 'var(--text-muted)' }}>{TEAM_LABEL[t.team] ?? t.team}</span>}
                 </label>
               ))}
             </div>

@@ -226,11 +226,11 @@ export function buildScenarios(bots: Bots): Scenario[] {
       assertStatus(await b.get('/floors'), 200, 'admin reads floors');
       assertStatus(await b.get('/products'), 200, 'admin reads products');
     }),
-    S('RBAC', 'invited member starts as invited; admin manages roles', async () => {
+    S('RBAC', 'admin adds an active member; manages roles', async () => {
       const b = new Bot('rbac'); await b.registerBuilding(`Rbac ${uniq()}`, email(), PASS);
-      const inv = await b.post<{ id: string; status: string }>('/members', { email: email(), name: 'New', role: 'ops' });
-      assertStatus(inv, 200, 'invite ops');
-      assertEq(inv.body.status, 'invited', 'starts invited');
+      const inv = await b.post<{ id: string; status: string }>('/members', { email: email(), name: 'New', role: 'ops', password: '12345678' });
+      assertStatus(inv, 200, 'add ops');
+      assertEq(inv.body.status, 'active', 'added members are active (can log in with the set password)');
       const up = await b.patch<{ role: string }>(`/members/${inv.body.id}`, { role: 'crew' });
       assertEq(up.body.role, 'crew', 'role changed');
     }),

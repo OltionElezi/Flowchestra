@@ -35,7 +35,7 @@ export async function authRoutes(app: FastifyInstance) {
       .values({ email, name, passwordHash })
       .returning();
 
-    const access = signAccessToken({ sub: created.id, email, tenant_id: null, role: null, platform_admin: false });
+    const access = signAccessToken({ sub: created.id, email, tenant_id: null, role: null, team: null, platform_admin: false });
     const refresh = await issueRefreshToken(created.id);
     return { user: { id: created.id, email, name }, access, refresh };
   });
@@ -49,7 +49,7 @@ export async function authRoutes(app: FastifyInstance) {
     if (!ok) throw new HttpError(401, 'Invalid credentials');
 
     const access = signAccessToken({
-      sub: found.id, email: found.email, tenant_id: null, role: null, platform_admin: found.isPlatformAdmin,
+      sub: found.id, email: found.email, tenant_id: null, role: null, team: null, platform_admin: found.isPlatformAdmin,
     });
     const refresh = await issueRefreshToken(found.id);
     return {
@@ -87,7 +87,7 @@ export async function authRoutes(app: FastifyInstance) {
     if (!found) throw new HttpError(401, 'Invalid session');
     // New access token keeps the user unscoped; client re-switches if needed.
     const access = signAccessToken({
-      sub: found.id, email: found.email, tenant_id: null, role: null, platform_admin: found.isPlatformAdmin,
+      sub: found.id, email: found.email, tenant_id: null, role: null, team: null, platform_admin: found.isPlatformAdmin,
     });
     return { access };
   });
